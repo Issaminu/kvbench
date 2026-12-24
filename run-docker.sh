@@ -407,7 +407,8 @@ if ((uses_redis)); then
 fi
 readonly redis_address
 
-run_go() {
+# run_in_suite runs one command in the suite directory with the settings of one mode and engine.
+run_in_suite() {
 	local mode="$1"
 	local engine="$2"
 	shift 2
@@ -423,7 +424,23 @@ run_go() {
 		--env KVBENCH_REDIS_ADDR="${redis_address}" \
 		--env KVBENCH_REDIS_FLUSHDB=1 \
 		"${go_name}" \
-		sh -c 'mkdir -p "$GOCACHE" "$GOMODCACHE" "$TMPDIR" && exec go test "$@"' sh "$@"
+		sh -c 'mkdir -p "$GOCACHE" "$GOMODCACHE" "$TMPDIR" && exec "$@"' sh "$@"
+}
+
+run_go() {
+	run_in_suite "$1" "$2" go test "${@:3}"
+}
+
+# run_benchmark_binary runs the benchmark binary that build_benchmark_binary made, so a sample does not link the binary again.
+# go test sets the same 10-minute limit by default.
+run_benchmark_binary() {
+	run_in_suite "$1" "$2" "${benchmark_binary}" -test.timeout=10m "${@:3}"
+}
+
+# The binary is outside /benchmark-data, so it uses no space of the measured storage.
+readonly benchmark_binary="/tmp/kvbench-measure.test"
+build_benchmark_binary() {
+	run_go durable "" -c -o "${benchmark_binary}" .
 }
 
 # Keep Blackout campaigns and its own packages out of benchmark preflight.
@@ -458,11 +475,11 @@ run_benchmarks() {
 	local engine="$2"
 	local count="$3"
 	if [[ -n "${selected_case_name}" || "${benchmark_workload}" != "all" ]]; then
-		run_go "${mode}" "${engine}" -run '^$' -bench "${benchmark_filter}" -benchtime=1x -count="${count}"
+		run_benchmark_binary "${mode}" "${engine}" -test.run='^$' -test.bench="${benchmark_filter}" -test.benchtime=1x -test.count="${count}"
 		return
 	fi
 	# Return each failure. The warm-up round calls this function inside `if !`, where set -e is off.
-	run_go "${mode}" "${engine}" -run '^$' -bench "${benchmark_filter}" -skip '^BenchmarkLifecycle$' -benchtime=1x -count="${count}" || return
+	run_benchmark_binary "${mode}" "${engine}" -test.run='^$' -test.bench="${benchmark_filter}" -test.skip='^BenchmarkLifecycle$' -test.benchtime=1x -test.count="${count}" || return
 	if [[ "${mode}" != "durable" || "${engine}" == "redis" ]]; then
 		return
 	fi
@@ -470,7 +487,7 @@ run_benchmarks() {
 	for lifecycle_case in "${lifecycle_cases[@]}"; do
 		# Each sample gets a new process, so no sample sees the heap of an earlier one.
 		for ((sample = 0; sample < count; sample++)); do
-			output="$(run_go "${mode}" "${engine}" -run '^$' -bench "^BenchmarkLifecycle\$/^scale=${benchmark_scale}\$/^${lifecycle_case}\$" -benchtime=1x -count=1)" || {
+			output="$(run_benchmark_binary "${mode}" "${engine}" -test.run='^$' -test.bench="^BenchmarkLifecycle\$/^scale=${benchmark_scale}\$/^${lifecycle_case}\$" -test.benchtime=1x -test.count=1)" || {
 				printf '%s\n' "${output}"
 				return 1
 			}
@@ -621,6 +638,8 @@ if [[ "${benchmark_scale}" != "light" ]]; then
 		fi
 	fi
 fi
+
+build_benchmark_binary
 
 : >"${results_dir}/durable.txt"
 : >"${results_dir}/no-commit-sync.txt"
