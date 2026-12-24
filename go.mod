@@ -1,4 +1,4 @@
-module github.com/Issaminu/kvlite/benchmarks/kvbench
+module github.com/Issaminu/kvbench
 
 go 1.26.0
 
@@ -15,4 +15,4 @@ require (
 	golang.org/x/sys v0.30.0 // indirect
 )
 
-replace github.com/Issaminu/kvlite => ../..
+replace github.com/Issaminu/kvlite => ../kvlite
