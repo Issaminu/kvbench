@@ -53,9 +53,9 @@ func benchmarkCollectionWrites(b *testing.B, environment benchmarkEnvironment, p
 		b.Fatal(err)
 	}
 	b.Cleanup(func() { closeBenchmarkEngine(b, engine) })
-	collections, ok := engine.(collectionEngine)
+	collections, ok := engine.(CollectionEngine)
 	if !ok {
-		b.Fatalf("%s does not implement collections", environment.kind)
+		b.Skipf("%s does not support CollectionEngine", environment.kind)
 	}
 	totalKeys := scaleSizedValue(10_000, 3_000, 1_000)
 	const batchSize = 100
@@ -82,7 +82,7 @@ func benchmarkCollectionWrites(b *testing.B, environment benchmarkEnvironment, p
 			if err != nil {
 				b.Fatal(err)
 			}
-			collections = engine.(collectionEngine)
+			collections = engine.(CollectionEngine)
 			b.StartTimer()
 		}
 		for transaction, pairs := range transactions {
@@ -102,9 +102,9 @@ func benchmarkCollectionReads(b *testing.B, environment benchmarkEnvironment, pa
 		b.Fatal(err)
 	}
 	b.Cleanup(func() { closeBenchmarkEngine(b, engine) })
-	collections, ok := engine.(collectionEngine)
+	collections, ok := engine.(CollectionEngine)
 	if !ok {
-		b.Fatalf("%s does not implement collections", environment.kind)
+		b.Skipf("%s does not support CollectionEngine", environment.kind)
 	}
 	totalKeys := scaleSizedValue(10_000, 3_000, 1_000)
 	keysPerCollection := totalKeys / len(paths)
@@ -152,9 +152,10 @@ func prepareCollectionEngine(b *testing.B, environment benchmarkEnvironment, pat
 	if err != nil {
 		return nil, err
 	}
-	collections, ok := engine.(collectionEngine)
+	collections, ok := engine.(CollectionEngine)
 	if !ok {
-		return nil, errors.Join(fmt.Errorf("%s does not implement collections", environment.kind), engine.Close())
+		_ = engine.Close()
+		b.Skipf("%s does not support CollectionEngine", environment.kind)
 	}
 	if err := collections.PrepareCollections(b.Context(), paths); err != nil {
 		return nil, errors.Join(err, engine.Close())

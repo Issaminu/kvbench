@@ -72,6 +72,13 @@ func BenchmarkDeleteOperations(b *testing.B) {
 			}
 			engine, _ := prepareDeleteBenchmarkEngine(b, environment, benchmarkCase.clients, setup)
 			b.Cleanup(func() { closeBenchmarkEngine(b, engine) })
+			if benchmarkCase.batchSize == 1 {
+				if _, ok := engine.(Deleter); !ok {
+					b.Skipf("%s does not support Deleter", environment.kind)
+				}
+			} else if _, ok := engine.(BatchDeleter); !ok {
+				b.Skipf("%s does not support BatchDeleter", environment.kind)
+			}
 			expected := expectedPairs(setup)
 
 			transactions := benchmarkCase.operations
@@ -107,9 +114,6 @@ func BenchmarkDeleteBuckets(b *testing.B) {
 		b.Skip("bucket delete workloads are not selected")
 	}
 	environment := readBenchmarkEnvironment(b)
-	if environment.kind == EngineRedis {
-		b.Skip("Redis does not have native buckets")
-	}
 	const bucketCount = 100
 	keysPerBucket := scaleSizedValue(100, 30, 10)
 	pairs, err := makePairs(keysPerBucket, 128, 1, keyOrderSequential, 1)
@@ -122,7 +126,11 @@ func BenchmarkDeleteBuckets(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		buckets := engine.(bucketDeleteEngine)
+		buckets, ok := engine.(BucketDeleter)
+		if !ok {
+			_ = engine.Close()
+			b.Skipf("%s does not support BucketDeleter", environment.kind)
+		}
 		names := make([][]byte, bucketCount)
 		for index := range names {
 			names[index] = fmt.Appendf(nil, "delete-bucket-%03d", index)
@@ -139,7 +147,10 @@ func BenchmarkDeleteBuckets(b *testing.B) {
 			b.Fatal(err)
 		}
 		b.Cleanup(func() { closeBenchmarkEngine(b, engine) })
-		buckets = engine.(bucketDeleteEngine)
+		buckets, ok = engine.(BucketDeleter)
+		if !ok {
+			b.Skipf("%s does not support BucketDeleter", environment.kind)
+		}
 		iteration := 0
 		for b.Loop() {
 			if iteration > 0 {
@@ -164,7 +175,7 @@ func BenchmarkDeleteBuckets(b *testing.B) {
 				b.Fatalf("bucket %q remains after delete: exists=%t, error=%v", name, exists, err)
 			}
 		}
-		if err := engine.Validate(b.Context()); err != nil {
+		if err := validateEngine(b.Context(), engine); err != nil {
 			b.Fatal(err)
 		}
 		b.ReportMetric(float64(b.N*bucketCount)/b.Elapsed().Seconds(), "buckets/s")
@@ -185,15 +196,17 @@ func runDeleteTransactions(b *testing.B, engine Engine, pairs []Pair, transactio
 		keysByTransaction[transaction] = keys
 	}
 	run := func(first, last int) error {
+		deleter, _ := engine.(Deleter)
+		batchDeleter, _ := engine.(BatchDeleter)
 		for transaction := first; transaction < last; transaction++ {
 			keys := keysByTransaction[transaction]
 			if batchSize == 1 {
-				if err := engine.Delete(b.Context(), keys[0]); err != nil {
+				if err := deleter.Delete(b.Context(), keys[0]); err != nil {
 					return err
 				}
 				continue
 			}
-			if err := engine.DeleteBatch(b.Context(), keys); err != nil {
+			if err := batchDeleter.DeleteBatch(b.Context(), keys); err != nil {
 				return err
 			}
 		}
@@ -251,9 +264,13 @@ func BenchmarkDeleteVisibility(b *testing.B) {
 				b.StartTimer()
 				deleteDuration = 0
 			}
+			deleter, ok := engine.(Deleter)
+			if !ok {
+				b.Skipf("%s does not support Deleter", environment.kind)
+			}
 			for index := range operations {
 				start := time.Now()
-				if err := engine.Delete(b.Context(), setup[index].Key); err != nil {
+				if err := deleter.Delete(b.Context(), setup[index].Key); err != nil {
 					b.Fatal(err)
 				}
 				deleteDuration += time.Since(start)
@@ -305,7 +322,7 @@ func BenchmarkPageReuse(b *testing.B) {
 		expected := expectedPairs(setup)
 		removeExpectedPairs(expected, deletePairs)
 		addExpectedPairs(expected, inserts)
-		var postDelete storageStats
+		var postDelete StorageStats
 		iteration := 0
 		for b.Loop() {
 			if iteration > 0 {
@@ -352,17 +369,17 @@ func BenchmarkPageReuse(b *testing.B) {
 			b.ReportMetric(float64(persistentBytes(stable)), "stable-post-reinsert-persistent-B")
 			b.ReportMetric(float64(persistentBytes(stable)-persistentBytes(loaded)), "reuse-stable-growth-B")
 		}
-		if loaded.hasAllocatedBytes && postDelete.hasAllocatedBytes && active.hasAllocatedBytes {
-			b.ReportMetric(float64(loaded.allocatedBytes), "loaded-os-allocated-B")
-			b.ReportMetric(float64(postDelete.allocatedBytes), "post-delete-os-allocated-B")
-			b.ReportMetric(float64(active.allocatedBytes), "active-post-reinsert-os-allocated-B")
-			if environment.kind != EngineRedis && stable.hasAllocatedBytes {
-				b.ReportMetric(float64(stable.allocatedBytes), "stable-post-reinsert-os-allocated-B")
+		if loaded.HasAllocatedBytes && postDelete.HasAllocatedBytes && active.HasAllocatedBytes {
+			b.ReportMetric(float64(loaded.AllocatedBytes), "loaded-os-allocated-B")
+			b.ReportMetric(float64(postDelete.AllocatedBytes), "post-delete-os-allocated-B")
+			b.ReportMetric(float64(active.AllocatedBytes), "active-post-reinsert-os-allocated-B")
+			if environment.kind != EngineRedis && stable.HasAllocatedBytes {
+				b.ReportMetric(float64(stable.AllocatedBytes), "stable-post-reinsert-os-allocated-B")
 			}
 		}
-		if active.hasAllocationStats {
-			b.ReportMetric(float64(active.pagesReused-postDelete.pagesReused), "reinsert-pages-reused")
-			b.ReportMetric(float64(active.reusablePages), "reusable-pages")
+		if active.Allocation != nil && postDelete.Allocation != nil {
+			b.ReportMetric(float64(active.Allocation.PagesReused-postDelete.Allocation.PagesReused), "reinsert-pages-reused")
+			b.ReportMetric(float64(active.Allocation.ReusablePages), "reusable-pages")
 		}
 	})
 }
@@ -458,9 +475,9 @@ func BenchmarkPageReusePlateau(b *testing.B) {
 			b.ReportMetric(float64(persistentBytes(stable)), "stable-final-persistent-B")
 			b.ReportMetric(float64(persistentBytes(stable)-persistentBytes(loaded)), "stable-growth-B")
 		}
-		if active.hasAllocationStats {
-			b.ReportMetric(float64(active.pagesReused-loaded.pagesReused), "pages-reused")
-			b.ReportMetric(float64(active.reusablePages), "reusable-pages")
+		if active.Allocation != nil && loaded.Allocation != nil {
+			b.ReportMetric(float64(active.Allocation.PagesReused-loaded.Allocation.PagesReused), "pages-reused")
+			b.ReportMetric(float64(active.Allocation.ReusablePages), "reusable-pages")
 		}
 	})
 }
@@ -484,7 +501,7 @@ func BenchmarkTailReclamation(b *testing.B) {
 		})
 		loaded := mustStorageStats(b, engine)
 		expected := expectedPairs(setup[:records/2])
-		var postDelete storageStats
+		var postDelete StorageStats
 		iteration := 0
 		for b.Loop() {
 			if iteration > 0 {
@@ -526,15 +543,15 @@ func BenchmarkTailReclamation(b *testing.B) {
 		b.ReportMetric(float64(persistentBytes(postDelete)), "post-delete-persistent-B")
 		b.ReportMetric(float64(persistentBytes(final)), "final-persistent-B")
 		reportByteChange(b, persistentBytes(loaded), persistentBytes(final), "persistent")
-		if loaded.hasAllocatedBytes && final.hasAllocatedBytes {
-			reportByteChange(b, loaded.allocatedBytes, final.allocatedBytes, "os")
+		if loaded.HasAllocatedBytes && final.HasAllocatedBytes {
+			reportByteChange(b, loaded.AllocatedBytes, final.AllocatedBytes, "os")
 		}
 		if closeDuration > 0 {
 			b.ReportMetric(float64(closeDuration.Nanoseconds()), "close-ns")
 			b.ReportMetric(float64(reopenDuration.Nanoseconds()), "reopen-ns")
 		}
-		if postDelete.hasAllocationStats {
-			b.ReportMetric(float64(postDelete.tailPagesReclaimed), "tail-pages-reclaimed")
+		if postDelete.Allocation != nil {
+			b.ReportMetric(float64(postDelete.Allocation.TailPagesReclaimed), "tail-pages-reclaimed")
 		}
 	})
 }
@@ -565,8 +582,18 @@ func BenchmarkReopenAfterDelete(b *testing.B) {
 			keys = append(keys, setup[index].Key)
 			delete(expected, string(setup[index].Key))
 		}
-		if err := engine.DeleteBatch(b.Context(), keys); err != nil {
-			b.Fatal(err)
+		if batchDeleter, ok := engine.(BatchDeleter); ok {
+			if err := batchDeleter.DeleteBatch(b.Context(), keys); err != nil {
+				b.Fatal(err)
+			}
+		} else if deleter, ok := engine.(Deleter); ok {
+			for _, key := range keys {
+				if err := deleter.Delete(b.Context(), key); err != nil {
+					b.Fatal(err)
+				}
+			}
+		} else {
+			b.Skipf("%s does not support Deleter or BatchDeleter", environment.kind)
 		}
 		if err := engine.Close(); err != nil {
 			b.Fatal(err)
@@ -609,7 +636,7 @@ func prepareDeleteBenchmarkEngine(b *testing.B, environment benchmarkEnvironment
 		if err := redisEngine.setDurability(b.Context(), environment.mode); err != nil {
 			b.Fatal(errors.Join(err, engine.Close()))
 		}
-		if err := engine.Validate(b.Context()); err != nil {
+		if err := validateEngine(b.Context(), engine); err != nil {
 			b.Fatal(err)
 		}
 		return engine, options
@@ -621,7 +648,7 @@ func prepareDeleteBenchmarkEngine(b *testing.B, environment benchmarkEnvironment
 	if err != nil {
 		b.Fatal(err)
 	}
-	if err := engine.Validate(b.Context()); err != nil {
+	if err := validateEngine(b.Context(), engine); err != nil {
 		b.Fatal(err)
 	}
 	return engine, options
@@ -647,29 +674,38 @@ func removeExpectedPairs(expected map[string][]byte, pairs []Pair) {
 
 func validateExpectedState(b *testing.B, engine Engine, expected map[string][]byte) {
 	b.Helper()
-	if err := engine.Validate(b.Context()); err != nil {
+	if err := validateEngine(b.Context(), engine); err != nil {
 		b.Fatal(err)
 	}
-	seen := make(map[string]struct{}, len(expected))
-	err := engine.ScanPrefix(b.Context(), nil, func(key, value []byte) error {
-		want, ok := expected[string(key)]
-		if !ok {
-			return fmt.Errorf("unexpected key %q", key)
+	if scanner, ok := engine.(PrefixScanner); ok {
+		seen := make(map[string]struct{}, len(expected))
+		err := scanner.ScanPrefix(b.Context(), nil, func(key, value []byte) error {
+			want, ok := expected[string(key)]
+			if !ok {
+				return fmt.Errorf("unexpected key %q", key)
+			}
+			if !bytes.Equal(value, want) {
+				return fmt.Errorf("value for key %q is %q, want %q", key, value, want)
+			}
+			if _, duplicate := seen[string(key)]; duplicate {
+				return fmt.Errorf("duplicate key %q", key)
+			}
+			seen[string(key)] = struct{}{}
+			return nil
+		})
+		if err != nil {
+			b.Fatal(err)
 		}
-		if !bytes.Equal(value, want) {
-			return fmt.Errorf("value for key %q is %q, want %q", key, value, want)
+		if len(seen) != len(expected) {
+			b.Fatalf("database has %d expected keys, want %d", len(seen), len(expected))
 		}
-		if _, duplicate := seen[string(key)]; duplicate {
-			return fmt.Errorf("duplicate key %q", key)
-		}
-		seen[string(key)] = struct{}{}
-		return nil
-	})
-	if err != nil {
-		b.Fatal(err)
+		return
 	}
-	if len(seen) != len(expected) {
-		b.Fatalf("database has %d expected keys, want %d", len(seen), len(expected))
+	for key, want := range expected {
+		got, err := engine.Get(b.Context(), []byte(key))
+		if err != nil || !bytes.Equal(got, want) {
+			b.Fatalf("value for key %q is %q (err=%v), want %q", key, got, err, want)
+		}
 	}
 }
 
@@ -682,49 +718,67 @@ func reportByteChange(b *testing.B, before, after int64, prefix string) {
 }
 
 func deleteKeysInBatches(b *testing.B, engine Engine, pairs []Pair, batchSize int) error {
-	keys := make([][]byte, batchSize)
-	for start := 0; start < len(pairs); start += batchSize {
-		end := min(start+batchSize, len(pairs))
-		batch := keys[:end-start]
-		for index := start; index < end; index++ {
-			batch[index-start] = pairs[index].Key
+	if batchDeleter, ok := engine.(BatchDeleter); ok {
+		keys := make([][]byte, batchSize)
+		for start := 0; start < len(pairs); start += batchSize {
+			end := min(start+batchSize, len(pairs))
+			batch := keys[:end-start]
+			for index := start; index < end; index++ {
+				batch[index-start] = pairs[index].Key
+			}
+			if err := batchDeleter.DeleteBatch(b.Context(), batch); err != nil {
+				return fmt.Errorf("delete batch at %d: %w", start, err)
+			}
 		}
-		if err := engine.DeleteBatch(b.Context(), batch); err != nil {
-			return fmt.Errorf("delete batch at %d: %w", start, err)
+		return nil
+	}
+	deleter, ok := engine.(Deleter)
+	if !ok {
+		b.Skip("engine does not support Deleter or BatchDeleter")
+	}
+	for i, pair := range pairs {
+		if err := deleter.Delete(b.Context(), pair.Key); err != nil {
+			return fmt.Errorf("delete at %d: %w", i, err)
 		}
 	}
 	return nil
 }
 
-func mustStorageStats(b *testing.B, engine Engine) storageStats {
+func mustStorageStats(b *testing.B, engine Engine) StorageStats {
 	b.Helper()
-	stats, err := engine.StorageStats(b.Context())
+	stats, _, err := readStorageStats(b.Context(), engine)
 	if err != nil {
 		b.Fatal(err)
 	}
 	return stats
 }
 
-func persistentBytes(stats storageStats) int64 {
-	return stats.primaryBytes + stats.logBytes
+func persistentBytes(stats StorageStats) int64 {
+	return stats.PrimaryBytes + stats.LogBytes
 }
 
 func reportDeleteStorage(b *testing.B, engine Engine) {
 	b.Helper()
-	stats := mustStorageStats(b, engine)
-	b.ReportMetric(float64(stats.primaryBytes), "primary-B")
-	b.ReportMetric(float64(stats.logBytes), "log-B")
+	stats, hasStats, err := readStorageStats(b.Context(), engine)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if !hasStats {
+		return
+	}
+	b.ReportMetric(float64(stats.PrimaryBytes), "primary-B")
+	b.ReportMetric(float64(stats.LogBytes), "log-B")
 	b.ReportMetric(float64(persistentBytes(stats)), "persistent-B")
-	if stats.hasAllocatedBytes {
-		b.ReportMetric(float64(stats.allocatedBytes), "os-allocated-B")
+	if stats.HasAllocatedBytes {
+		b.ReportMetric(float64(stats.AllocatedBytes), "os-allocated-B")
 	}
-	if stats.hasKVLiteWALStats {
-		b.ReportMetric(float64(stats.walBytesWritten), "wal-written-B")
-		b.ReportMetric(float64(stats.checkpointCount), "checkpoints")
+	if stats.WAL != nil {
+		b.ReportMetric(float64(stats.WAL.BytesWritten), "wal-written-B")
+		b.ReportMetric(float64(stats.WAL.CheckpointCount), "checkpoints")
 	}
-	if stats.hasAllocationStats {
-		b.ReportMetric(float64(stats.allocatedPages), "allocated-pages")
-		b.ReportMetric(float64(stats.reusablePages), "reusable-pages")
-		b.ReportMetric(float64(stats.pagesRetired), "pages-retired")
+	if stats.Allocation != nil {
+		b.ReportMetric(float64(stats.Allocation.AllocatedPages), "allocated-pages")
+		b.ReportMetric(float64(stats.Allocation.ReusablePages), "reusable-pages")
+		b.ReportMetric(float64(stats.Allocation.PagesRetired), "pages-retired")
 	}
 }

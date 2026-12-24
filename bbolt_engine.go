@@ -270,16 +270,16 @@ func (engine *bboltEngine) Count(_ context.Context) (int, error) {
 	return count, err
 }
 
-func (engine *bboltEngine) StorageStats(_ context.Context) (storageStats, error) {
+func (engine *bboltEngine) StorageStats(_ context.Context) (StorageStats, error) {
 	primaryBytes, err := fileSize(engine.db.Path())
 	if err != nil {
-		return storageStats{}, err
+		return StorageStats{}, err
 	}
 	allocatedBytes, hasAllocatedBytes, err := fileAllocatedBytes(engine.db.Path())
 	if err != nil {
-		return storageStats{}, err
+		return StorageStats{}, err
 	}
-	return storageStats{primaryBytes: primaryBytes, allocatedBytes: allocatedBytes, hasAllocatedBytes: hasAllocatedBytes}, nil
+	return StorageStats{PrimaryBytes: primaryBytes, AllocatedBytes: allocatedBytes, HasAllocatedBytes: hasAllocatedBytes}, nil
 }
 
 func (engine *bboltEngine) PrepareCollections(_ context.Context, paths [][][]byte) error {

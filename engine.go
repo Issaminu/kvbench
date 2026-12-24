@@ -33,64 +33,183 @@ const (
 
 var benchmarkBucketName = []byte("kvbench")
 
-// Engine runs operations that have a matched contract across the selected databases.
-// Get and GetBatch return owned values.
-// GetBatch preserves input order and returns a nil slot for each missing key.
+// -----------------------------------------------------------------------------
+// REQUIRED BASELINE INTERFACE
+// -----------------------------------------------------------------------------
+
+// Engine is the minimal baseline interface every benchmarked database must implement:
+// point Get, point Put, and Close.
+// Get returns an owned value, or ErrKeyNotFound when the key is missing.
+//
+// All richer operations are optional capability interfaces defined below and are
+// detected automatically at runtime via type assertion (see [DetectCapabilities]).
+// Timed benchmark cases skip cleanly for any engine that does not implement the
+// capability they measure.
 type Engine interface {
-	Get(context.Context, []byte) ([]byte, error)
-	GetBatch(context.Context, [][]byte) ([][]byte, error)
-	Put(context.Context, []byte, []byte) error
-	PutBatch(context.Context, []Pair) error
-	Delete(context.Context, []byte) error
-	DeleteBatch(context.Context, [][]byte) error
-	MixedBatch(context.Context, [][]byte, []Pair) ([][]byte, error)
-	ScanPrefix(context.Context, []byte, func([]byte, []byte) error) error
-	Count(context.Context) (int, error)
-	StorageStats(context.Context) (storageStats, error)
-	Validate(context.Context) error
+	Get(ctx context.Context, key []byte) ([]byte, error)
+	Put(ctx context.Context, key, value []byte) error
 	Close() error
 }
 
-type storageStats struct {
-	primaryBytes       int64
-	logBytes           int64
-	memoryBytes        int64
-	allocatedBytes     int64
-	walBytesWritten    uint64
-	walCommitCount     uint64
-	checkpointCount    uint64
-	hasKVLiteWALStats  bool
-	allocatedPages     uint64
-	reusablePages      uint64
-	allocationPages    uint64
-	lastPageID         uint64
-	pagesReused        uint64
-	pagesRetired       uint64
-	tailPagesReclaimed uint64
-	hasAllocationStats bool
-	hasAllocatedBytes  bool
+// -----------------------------------------------------------------------------
+// OPTIONAL CAPABILITY INTERFACES (ALL AUTO-DETECTED AT RUNTIME)
+// -----------------------------------------------------------------------------
+
+// Deleter is an optional capability for single-key deletion.
+type Deleter interface {
+	Delete(ctx context.Context, key []byte) error
+}
+
+// BatchReader is an optional capability for multi-key batch reads.
+// GetBatch preserves input order and returns a nil slot for each missing key.
+type BatchReader interface {
+	GetBatch(ctx context.Context, keys [][]byte) ([][]byte, error)
+}
+
+// BatchWriter is an optional capability for multi-key batch writes.
+type BatchWriter interface {
+	PutBatch(ctx context.Context, pairs []Pair) error
+}
+
+// BatchDeleter is an optional capability for multi-key batch deletion.
+type BatchDeleter interface {
+	DeleteBatch(ctx context.Context, keys [][]byte) error
+}
+
+// MixedBatcher is an optional capability for combined read-and-write batches.
+type MixedBatcher interface {
+	MixedBatch(ctx context.Context, keys [][]byte, pairs []Pair) ([][]byte, error)
+}
+
+// PrefixScanner is an optional capability for prefix scanning (and full scanning when prefix is nil).
+type PrefixScanner interface {
+	ScanPrefix(ctx context.Context, prefix []byte, visit func(key, value []byte) error) error
+}
+
+// OrderedScanner is an optional capability for ordered range, reverse, and limited scans.
+type OrderedScanner interface {
+	VisitOrdered(ctx context.Context, start, end []byte, reverse bool, limit int, visit func(key, value []byte) error) error
+}
+
+// Counter is an optional capability for reporting the total number of stored keys.
+type Counter interface {
+	Count(ctx context.Context) (int, error)
+}
+
+// Syncer is an optional capability for explicit storage synchronization.
+type Syncer interface {
+	Sync(ctx context.Context) error
+}
+
+// CollectionEngine is an optional capability for named/nested collections (buckets, databases, or logical prefixes).
+type CollectionEngine interface {
+	PrepareCollections(ctx context.Context, paths [][][]byte) error
+	PutCollectionBatch(ctx context.Context, path [][]byte, pairs []Pair) error
+	GetCollection(ctx context.Context, path [][]byte, key []byte) ([]byte, error)
+}
+
+// BucketDeleter is an optional capability for native bucket creation and deletion.
+type BucketDeleter interface {
+	PrepareBucket(ctx context.Context, name []byte, pairs []Pair) error
+	DeleteBucket(ctx context.Context, name []byte) error
+	BucketExists(ctx context.Context, name []byte) (bool, error)
+}
+
+// Validator is an optional capability for post-benchmark storage/durability validation.
+type Validator interface {
+	Validate(ctx context.Context) error
+}
+
+// StorageStatsReporter is an optional capability for reporting storage footprint and engine metrics.
+type StorageStatsReporter interface {
+	StorageStats(ctx context.Context) (StorageStats, error)
+}
+
+// WALStats holds optional WAL write counters reported by WAL-backed engines.
+type WALStats struct {
+	BytesWritten    uint64
+	CommitCount     uint64
+	CheckpointCount uint64
+}
+
+// AllocationStats holds optional page-allocation counters reported by page-based engines.
+type AllocationStats struct {
+	AllocatedPages     uint64
+	ReusablePages      uint64
+	AllocationPages    uint64
+	LastPageID         uint64
+	PagesReused        uint64
+	PagesRetired       uint64
+	TailPagesReclaimed uint64
+}
+
+// StorageStats holds storage size measurements and optional engine-specific counters.
+type StorageStats struct {
+	PrimaryBytes      int64
+	LogBytes          int64
+	MemoryBytes       int64
+	AllocatedBytes    int64
+	HasAllocatedBytes bool
+	WAL               *WALStats
+	Allocation        *AllocationStats
+}
+
+// EngineCapabilities summarizes which optional capability interfaces an [Engine] implements.
+type EngineCapabilities struct {
+	Delete       bool
+	GetBatch     bool
+	PutBatch     bool
+	DeleteBatch  bool
+	MixedBatch   bool
+	ScanPrefix   bool
+	OrderedScan  bool
+	Count        bool
+	Sync         bool
+	Collections  bool
+	BucketDelete bool
+	Validate     bool
+	StorageStats bool
+}
+
+// DetectCapabilities inspects engine via type assertions and returns all optional capabilities it supports.
+func DetectCapabilities(engine Engine) EngineCapabilities {
+	if engine == nil {
+		return EngineCapabilities{}
+	}
+	_, hasDelete := engine.(Deleter)
+	_, hasGetBatch := engine.(BatchReader)
+	_, hasPutBatch := engine.(BatchWriter)
+	_, hasDeleteBatch := engine.(BatchDeleter)
+	_, hasMixedBatch := engine.(MixedBatcher)
+	_, hasScanPrefix := engine.(PrefixScanner)
+	_, hasOrderedScan := engine.(OrderedScanner)
+	_, hasCount := engine.(Counter)
+	_, hasSync := engine.(Syncer)
+	_, hasCollections := engine.(CollectionEngine)
+	_, hasBucketDelete := engine.(BucketDeleter)
+	_, hasValidate := engine.(Validator)
+	_, hasStorageStats := engine.(StorageStatsReporter)
+	return EngineCapabilities{
+		Delete:       hasDelete,
+		GetBatch:     hasGetBatch,
+		PutBatch:     hasPutBatch,
+		DeleteBatch:  hasDeleteBatch,
+		MixedBatch:   hasMixedBatch,
+		ScanPrefix:   hasScanPrefix,
+		OrderedScan:  hasOrderedScan,
+		Count:        hasCount,
+		Sync:         hasSync,
+		Collections:  hasCollections,
+		BucketDelete: hasBucketDelete,
+		Validate:     hasValidate,
+		StorageStats: hasStorageStats,
+	}
 }
 
 // processIO holds write counters of the benchmark process.
 type processIO struct {
 	writeCalls          uint64
 	storageWrittenBytes uint64
-}
-
-type orderedEngine interface {
-	VisitOrdered(context.Context, []byte, []byte, bool, int, func([]byte, []byte) error) error
-}
-
-type collectionEngine interface {
-	PrepareCollections(context.Context, [][][]byte) error
-	PutCollectionBatch(context.Context, [][]byte, []Pair) error
-	GetCollection(context.Context, [][]byte, []byte) ([]byte, error)
-}
-
-type bucketDeleteEngine interface {
-	PrepareBucket(context.Context, []byte, []Pair) error
-	DeleteBucket(context.Context, []byte) error
-	BucketExists(context.Context, []byte) (bool, error)
 }
 
 type engineOpenOptions struct {
@@ -117,17 +236,45 @@ func openEngine(ctx context.Context, options engineOpenOptions) (Engine, error) 
 	}
 }
 
+// loadPairs populates fixture data, using PutBatch when the engine supports [BatchWriter]
+// and falling back to individual Put calls for minimal engines.
 func loadPairs(ctx context.Context, engine Engine, pairs []Pair, batchSize int) error {
 	if batchSize < 1 {
-		return fmt.Errorf("load batch size must be positive: %d", batchSize)
+		batchSize = 1
 	}
-	for start := 0; start < len(pairs); start += batchSize {
-		end := min(start+batchSize, len(pairs))
-		if err := engine.PutBatch(ctx, pairs[start:end]); err != nil {
-			return err
+	if writer, ok := engine.(BatchWriter); ok && batchSize > 1 {
+		for start := 0; start < len(pairs); start += batchSize {
+			end := min(start+batchSize, len(pairs))
+			if err := writer.PutBatch(ctx, pairs[start:end]); err != nil {
+				return fmt.Errorf("load pairs %d..%d: %w", start, end, err)
+			}
+		}
+		return nil
+	}
+	for i, pair := range pairs {
+		if err := engine.Put(ctx, pair.Key, pair.Value); err != nil {
+			return fmt.Errorf("load pair %d: %w", i, err)
 		}
 	}
 	return nil
+}
+
+// validateEngine runs post-benchmark integrity checks if engine implements [Validator].
+func validateEngine(ctx context.Context, engine Engine) error {
+	if v, ok := engine.(Validator); ok {
+		return v.Validate(ctx)
+	}
+	return nil
+}
+
+// readStorageStats returns storage stats if engine implements [StorageStatsReporter].
+func readStorageStats(ctx context.Context, engine Engine) (StorageStats, bool, error) {
+	reporter, ok := engine.(StorageStatsReporter)
+	if !ok {
+		return StorageStats{}, false, nil
+	}
+	stats, err := reporter.StorageStats(ctx)
+	return stats, true, err
 }
 
 func fileSize(path string) (int64, error) {

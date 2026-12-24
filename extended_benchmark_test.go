@@ -2,7 +2,6 @@ package kvbench
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"math/rand"
@@ -72,6 +71,10 @@ func BenchmarkReadTransactions(b *testing.B) {
 				b.Fatal(err)
 			}
 			b.Cleanup(func() { closeBenchmarkEngine(b, engine) })
+			batchReader, ok := engine.(BatchReader)
+			if !ok {
+				b.Skipf("%s does not support BatchReader", environment.kind)
+			}
 			keys := make([][]byte, batchSize)
 			transactions := operations / batchSize
 			var checksum uint64
@@ -82,7 +85,7 @@ func BenchmarkReadTransactions(b *testing.B) {
 					for offset := range batchSize {
 						keys[offset] = pairs[(transaction*batchSize+offset)%len(pairs)].Key
 					}
-					values, err := engine.GetBatch(b.Context(), keys)
+					values, err := batchReader.GetBatch(b.Context(), keys)
 					if err != nil {
 						b.Fatal(err)
 					}
@@ -136,6 +139,10 @@ func BenchmarkMixedTransactions(b *testing.B) {
 					b.Fatal(err)
 				}
 				b.Cleanup(func() { closeBenchmarkEngine(b, engine) })
+				mixed, ok := engine.(MixedBatcher)
+				if !ok {
+					b.Skipf("%s does not support MixedBatcher", environment.kind)
+				}
 				readCount := transactionSize * readPercent / 100
 				writeCount := transactionSize - readCount
 				keys := make([][]byte, readCount)
@@ -151,6 +158,7 @@ func BenchmarkMixedTransactions(b *testing.B) {
 						if err != nil {
 							b.Fatal(err)
 						}
+						mixed = engine.(MixedBatcher)
 						b.StartTimer()
 					}
 					checksum = 0
@@ -162,7 +170,7 @@ func BenchmarkMixedTransactions(b *testing.B) {
 						for index := range writes {
 							writes[index] = updates[(base+readCount+index)%len(updates)]
 						}
-						values, err := engine.MixedBatch(b.Context(), keys, writes)
+						values, err := mixed.MixedBatch(b.Context(), keys, writes)
 						if err != nil {
 							b.Fatal(err)
 						}
@@ -221,12 +229,16 @@ func BenchmarkEnumeration(b *testing.B) {
 				b.Fatal(err)
 			}
 			b.Cleanup(func() { closeBenchmarkEngine(b, engine) })
+			scanner, ok := engine.(PrefixScanner)
+			if !ok {
+				b.Skipf("%s does not support PrefixScanner", environment.kind)
+			}
 			var checksum uint64
 			for b.Loop() {
 				checksum = 0
 				for range test.iterations {
 					count := 0
-					err := engine.ScanPrefix(b.Context(), test.prefix, func(key, value []byte) error {
+					err := scanner.ScanPrefix(b.Context(), test.prefix, func(key, value []byte) error {
 						checksum = consumeScannedPair(checksum, key, value)
 						count++
 						return nil
@@ -259,9 +271,6 @@ func BenchmarkOrderedOperations(b *testing.B) {
 	if environment.mode == DurabilityNoCommitSync {
 		b.Skip("ordered read results do not depend on commit sync mode")
 	}
-	if environment.kind == EngineRedis {
-		b.Skip("Redis does not provide the ordered cursor contract used by this suite")
-	}
 	records := scaleValue(10_000, 1_000)
 	pairs := makeTextPairs(records, 128)
 	engine, err := prepareBenchmarkEngine(b, environment.kind, environment.mode, environment.redisAddress, 1, pairs)
@@ -269,9 +278,9 @@ func BenchmarkOrderedOperations(b *testing.B) {
 		b.Fatal(err)
 	}
 	b.Cleanup(func() { closeBenchmarkEngine(b, engine) })
-	ordered, ok := engine.(orderedEngine)
+	ordered, ok := engine.(OrderedScanner)
 	if !ok {
-		b.Fatalf("%s does not implement ordered visits", environment.kind)
+		b.Skipf("%s does not support OrderedScanner", environment.kind)
 	}
 	limits := []int{1, 10, 100, 1_000}
 	if lightScale() {
@@ -643,8 +652,6 @@ type batchAPICase struct {
 	fragmented, sync   bool
 }
 
-type syncEngine interface{ Sync(context.Context) error }
-
 // BenchmarkGetBatch measures owned batch results, order, repeats, and missing keys.
 func BenchmarkGetBatch(b *testing.B) {
 	if !workloadEnabled(benchmarkRead) {
@@ -712,8 +719,12 @@ func BenchmarkGetBatch(b *testing.B) {
 				}
 			}
 			// Touch the same requests before timing. Each timed call still returns new copies.
+			batchReader, ok := engine.(BatchReader)
+			if !ok {
+				b.Skipf("%s does not support BatchReader", env.kind)
+			}
 			for first := 0; first < len(keys); first += c.batch {
-				if _, err := engine.GetBatch(b.Context(), keys[first:first+c.batch]); err != nil {
+				if _, err := batchReader.GetBatch(b.Context(), keys[first:first+c.batch]); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -724,7 +735,7 @@ func BenchmarkGetBatch(b *testing.B) {
 				checksum = 0
 				for first := 0; first < len(keys); first += c.batch {
 					requested := keys[first : first+c.batch]
-					values, err := engine.GetBatch(b.Context(), requested)
+					values, err := batchReader.GetBatch(b.Context(), requested)
 					if err != nil {
 						b.Fatal(err)
 					}
@@ -746,7 +757,7 @@ func BenchmarkGetBatch(b *testing.B) {
 			for i, pair := range setup {
 				allKeys[i] = pair.Key
 			}
-			values, err := engine.GetBatch(b.Context(), allKeys)
+			values, err := batchReader.GetBatch(b.Context(), allKeys)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -870,14 +881,26 @@ func benchmarkBatchPuts(b *testing.B, env benchmarkEnvironment, c batchAPICase) 
 			for i := 1; i < len(setup); i += 2 {
 				keys = append(keys, setup[i].Key)
 			}
-			if err := engine.DeleteBatch(b.Context(), keys); err != nil {
-				b.Fatal(err)
+			if batchDeleter, ok := engine.(BatchDeleter); ok {
+				if err := batchDeleter.DeleteBatch(b.Context(), keys); err != nil {
+					b.Fatal(err)
+				}
+			} else if deleter, ok := engine.(Deleter); ok {
+				for _, key := range keys {
+					if err := deleter.Delete(b.Context(), key); err != nil {
+						b.Fatal(err)
+					}
+				}
+			} else {
+				_ = engine.Close()
+				b.Skipf("%s does not support Deleter or BatchDeleter", env.kind)
 			}
 		}
 		if c.sync {
-			syncer, ok := engine.(syncEngine)
+			syncer, ok := engine.(Syncer)
 			if !ok {
-				b.Fatal("engine has no explicit sync")
+				_ = engine.Close()
+				b.Skipf("%s does not support Syncer", env.kind)
 			}
 			if err := syncer.Sync(b.Context()); err != nil {
 				b.Fatal(err)
@@ -887,6 +910,10 @@ func benchmarkBatchPuts(b *testing.B, env benchmarkEnvironment, c batchAPICase) 
 	}
 	engine := prepare()
 	b.Cleanup(func() { closeBenchmarkEngine(b, engine) })
+	batchWriter, ok := engine.(BatchWriter)
+	if !ok {
+		b.Skipf("%s does not support BatchWriter", env.kind)
+	}
 	counters := writeCounters{hasWAL: true, hasProcessIO: true}
 	iteration := 0
 	b.ReportAllocs()
@@ -896,12 +923,13 @@ func benchmarkBatchPuts(b *testing.B, env benchmarkEnvironment, c batchAPICase) 
 		if iteration > 0 && c.fragmented {
 			closeBenchmarkEngine(b, engine)
 			engine = prepare()
+			batchWriter = engine.(BatchWriter)
 		}
 		before := readWriteCounters(b, engine, env.kind)
-		syncer, _ := engine.(syncEngine)
+		syncer, _ := engine.(Syncer)
 		b.StartTimer()
 		for _, writes := range phases[iteration%2] {
-			err := engine.PutBatch(b.Context(), writes)
+			err := batchWriter.PutBatch(b.Context(), writes)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -916,7 +944,7 @@ func benchmarkBatchPuts(b *testing.B, env benchmarkEnvironment, c batchAPICase) 
 		b.StartTimer()
 		iteration++
 	}
-	if err := engine.Validate(b.Context()); err != nil {
+	if err := validateEngine(b.Context(), engine); err != nil {
 		b.Fatal(err)
 	}
 	expected := make(map[string][]byte, len(setup)*2)
@@ -930,22 +958,33 @@ func benchmarkBatchPuts(b *testing.B, env benchmarkEnvironment, c batchAPICase) 
 			expected[string(write.Key)] = write.Value
 		}
 	}
-	count, err := engine.Count(b.Context())
-	if err != nil || count != len(expected) {
-		b.Fatalf("batch count: got %d, want %d, error %v", count, len(expected), err)
+	if counter, ok := engine.(Counter); ok {
+		count, err := counter.Count(b.Context())
+		if err != nil || count != len(expected) {
+			b.Fatalf("batch count: got %d, want %d, error %v", count, len(expected), err)
+		}
 	}
 	keys := make([][]byte, 0, len(expected))
 	for key := range expected {
 		keys = append(keys, []byte(key))
 	}
 	slices.SortFunc(keys, bytes.Compare)
-	values, err := engine.GetBatch(b.Context(), keys)
-	if err != nil {
-		b.Fatal(err)
-	}
-	for i, key := range keys {
-		if !bytes.Equal(values[i], expected[string(key)]) {
-			b.Fatalf("wrong final batch value for %x", key)
+	if batchReader, ok := engine.(BatchReader); ok {
+		values, err := batchReader.GetBatch(b.Context(), keys)
+		if err != nil {
+			b.Fatal(err)
+		}
+		for i, key := range keys {
+			if !bytes.Equal(values[i], expected[string(key)]) {
+				b.Fatalf("wrong final batch value for %x", key)
+			}
+		}
+	} else {
+		for _, key := range keys {
+			value, err := engine.Get(b.Context(), key)
+			if err != nil || !bytes.Equal(value, expected[string(key)]) {
+				b.Fatalf("wrong final batch value for %x: %v", key, err)
+			}
 		}
 	}
 	calls := float64(b.N * len(phases[0]))

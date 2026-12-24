@@ -237,44 +237,46 @@ func (engine *kvliteEngine) Validate(_ context.Context) error {
 	return nil
 }
 
-func (engine *kvliteEngine) StorageStats(_ context.Context) (storageStats, error) {
+func (engine *kvliteEngine) StorageStats(_ context.Context) (StorageStats, error) {
 	primaryBytes, err := fileSize(engine.db.Path())
 	if err != nil {
-		return storageStats{}, err
+		return StorageStats{}, err
 	}
 	logBytes, err := fileSize(engine.db.Path() + "-wal")
 	if err != nil {
-		return storageStats{}, err
+		return StorageStats{}, err
 	}
 	primaryAllocated, hasPrimaryAllocated, err := fileAllocatedBytes(engine.db.Path())
 	if err != nil {
-		return storageStats{}, err
+		return StorageStats{}, err
 	}
 	logAllocated, hasLogAllocated, err := fileAllocatedBytes(engine.db.Path() + "-wal")
 	if err != nil {
-		return storageStats{}, err
+		return StorageStats{}, err
 	}
 	runtimeStats, err := engine.db.Stats()
 	if err != nil {
-		return storageStats{}, err
+		return StorageStats{}, err
 	}
-	return storageStats{
-		primaryBytes:       primaryBytes,
-		logBytes:           logBytes,
-		allocatedBytes:     primaryAllocated + logAllocated,
-		walBytesWritten:    runtimeStats.WALBytesWritten,
-		walCommitCount:     runtimeStats.WALCommitCount,
-		checkpointCount:    runtimeStats.CheckpointCount,
-		hasKVLiteWALStats:  true,
-		allocatedPages:     runtimeStats.AllocatedPageCount,
-		reusablePages:      runtimeStats.ReusablePageCount,
-		allocationPages:    runtimeStats.AllocationMetadataPageCount,
-		lastPageID:         runtimeStats.LastPageID,
-		pagesReused:        runtimeStats.PagesReused,
-		pagesRetired:       runtimeStats.PagesRetired,
-		tailPagesReclaimed: runtimeStats.TailPagesReclaimed,
-		hasAllocationStats: true,
-		hasAllocatedBytes:  hasPrimaryAllocated && hasLogAllocated,
+	return StorageStats{
+		PrimaryBytes:      primaryBytes,
+		LogBytes:          logBytes,
+		AllocatedBytes:    primaryAllocated + logAllocated,
+		HasAllocatedBytes: hasPrimaryAllocated && hasLogAllocated,
+		WAL: &WALStats{
+			BytesWritten:    runtimeStats.WALBytesWritten,
+			CommitCount:     runtimeStats.WALCommitCount,
+			CheckpointCount: runtimeStats.CheckpointCount,
+		},
+		Allocation: &AllocationStats{
+			AllocatedPages:     runtimeStats.AllocatedPageCount,
+			ReusablePages:      runtimeStats.ReusablePageCount,
+			AllocationPages:    runtimeStats.AllocationMetadataPageCount,
+			LastPageID:         runtimeStats.LastPageID,
+			PagesReused:        runtimeStats.PagesReused,
+			PagesRetired:       runtimeStats.PagesRetired,
+			TailPagesReclaimed: runtimeStats.TailPagesReclaimed,
+		},
 	}, nil
 }
 

@@ -9,6 +9,33 @@ import (
 	"testing"
 )
 
+func TestMarkdownMatrixOmitsUnsupportedAndDashesPartialCapabilities(t *testing.T) {
+	r := report{
+		ExpectedSamples: 2,
+		Results: []result{
+			// Both engines ran BenchmarkRead.
+			{Mode: "durable", Benchmark: "BenchmarkRead/scale=light/kvlite", Engine: "kvlite", Metric: "ns/op", Median: 100, Min: 90, Max: 110},
+			{Mode: "durable", Benchmark: "BenchmarkRead/scale=light/redis", Engine: "redis", Metric: "ns/op", Median: 200, Min: 190, Max: 210},
+			// Only kvlite ran BenchmarkDeleteBuckets (redis skipped it because it does not support BucketDeleter).
+			{Mode: "durable", Benchmark: "BenchmarkDeleteBuckets/scale=light/kvlite", Engine: "kvlite", Metric: "ns/op", Median: 500, Min: 480, Max: 520},
+			// Note: a capability supported by zero engines produces no Result rows and must not appear.
+		},
+	}
+	text := markdown(r)
+	for _, want := range []string{
+		"| Case | kvlite | redis |",
+		"| BenchmarkRead/scale=light | 100.0ns | 200.0ns |",
+		"| BenchmarkDeleteBuckets/scale=light | 500.0ns | — |",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("markdown report missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "BenchmarkOrderedOperations") {
+		t.Fatalf("report included capability supported by no engine:\n%s", text)
+	}
+}
+
 func TestCollect(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{

@@ -42,13 +42,13 @@ func TestBBoltConcurrentBatchSettings(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer engine.Close()
-				if err := engine.Validate(t.Context()); err != nil {
+				if err := validateEngine(t.Context(), engine); err != nil {
 					t.Fatal(err)
 				}
 				if err := engine.Put(t.Context(), []byte("key"), []byte("value")); err != nil {
 					t.Fatal(err)
 				}
-				if err := engine.Delete(t.Context(), []byte("key")); err != nil {
+				if err := engine.(Deleter).Delete(t.Context(), []byte("key")); err != nil {
 					t.Fatal(err)
 				}
 			})
@@ -77,8 +77,10 @@ func TestWarmUpHandleKeepsStoredData(t *testing.T) {
 					t.Fatal(err)
 				}
 				warmUpHandle(t, engine, pairs[0])
-				if count, err := engine.Count(t.Context()); err != nil || count != len(pairs) {
-					t.Fatalf("count after warm-up: %d, %v", count, err)
+				if counter, ok := engine.(Counter); ok {
+					if count, err := counter.Count(t.Context()); err != nil || count != len(pairs) {
+						t.Fatalf("count after warm-up: %d, %v", count, err)
+					}
 				}
 				for _, pair := range pairs {
 					if value, err := engine.Get(t.Context(), pair.Key); err != nil || !bytes.Equal(value, pair.Value) {
@@ -123,7 +125,7 @@ func TestBucketDeleteEngineContract(t *testing.T) {
 						t.Errorf("close engine: %v", err)
 					}
 				})
-				buckets, ok := engine.(bucketDeleteEngine)
+				buckets, ok := engine.(BucketDeleter)
 				if !ok {
 					t.Fatal("engine does not support bucket deletion")
 				}
@@ -173,80 +175,90 @@ func testEngineContract(t *testing.T, engine Engine) {
 			t.Fatalf("read result aliases engine data for %x", pair.Key)
 		}
 	}
-	batchValues, err := engine.GetBatch(ctx, [][]byte{pairs[2].Key, pairs[3].Key})
-	if err != nil || len(batchValues) != 2 || !bytes.Equal(batchValues[0], pairs[2].Value) || !bytes.Equal(batchValues[1], pairs[3].Value) {
-		t.Fatalf("batch read: got %q with error %v", batchValues, err)
-	}
-	batchValues, err = engine.GetBatch(ctx, [][]byte{pairs[3].Key, makeKey(99, 99), pairs[2].Key, pairs[3].Key})
-	if err != nil || len(batchValues) != 4 || batchValues[1] != nil || !bytes.Equal(batchValues[0], pairs[3].Value) || !bytes.Equal(batchValues[2], pairs[2].Value) || !bytes.Equal(batchValues[3], pairs[3].Value) {
-		t.Fatalf("batch order, duplicates or missing slot: %q, %v", batchValues, err)
-	}
-	batchValues[0][0] ^= 1
-	if !bytes.Equal(batchValues[3], pairs[3].Value) {
-		t.Fatal("duplicate batch results share mutable memory")
-	}
-	if value, err := engine.Get(ctx, pairs[3].Key); err != nil || !bytes.Equal(value, pairs[3].Value) {
-		t.Fatalf("batch result changed stored data: %q, %v", value, err)
-	}
-	if got, err := engine.Count(ctx); err != nil || got != len(pairs) {
-		t.Fatalf("count: got %d, want %d, error %v", got, len(pairs), err)
-	}
 	if _, err := engine.Get(ctx, makeKey(99, 99)); !errors.Is(err, ErrKeyNotFound) {
 		t.Fatalf("missing read: got %v, want ErrKeyNotFound", err)
 	}
-	updates := []Pair{{Key: pairs[0].Key, Value: []byte("first")}, {Key: pairs[1].Key, Value: []byte("second")}}
-	if err := engine.PutBatch(ctx, updates); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := engine.Get(ctx, pairs[1].Key); err != nil || string(got) != "second" {
-		t.Fatalf("batch update: got %q, error %v", got, err)
-	}
-	mixedValues, err := engine.MixedBatch(ctx, [][]byte{pairs[2].Key}, []Pair{{Key: pairs[3].Key, Value: []byte("mixed")}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(mixedValues) != 1 || !bytes.Equal(mixedValues[0], pairs[2].Value) {
-		t.Fatalf("mixed transaction read: got %q, want %q", mixedValues, pairs[2].Value)
-	}
-	if got, err := engine.Get(ctx, pairs[3].Key); err != nil || string(got) != "mixed" {
-		t.Fatalf("mixed transaction: got %q, error %v", got, err)
-	}
-	visited := 0
-	if err := engine.ScanPrefix(ctx, nil, func(key, value []byte) error {
-		if len(key) == 0 || value == nil {
-			t.Fatalf("enumeration returned invalid entry %x=%x", key, value)
+	if batchReader, ok := engine.(BatchReader); ok {
+		batchValues, err := batchReader.GetBatch(ctx, [][]byte{pairs[2].Key, pairs[3].Key})
+		if err != nil || len(batchValues) != 2 || !bytes.Equal(batchValues[0], pairs[2].Value) || !bytes.Equal(batchValues[1], pairs[3].Value) {
+			t.Fatalf("batch read: got %q with error %v", batchValues, err)
 		}
-		visited++
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+		batchValues, err = batchReader.GetBatch(ctx, [][]byte{pairs[3].Key, makeKey(99, 99), pairs[2].Key, pairs[3].Key})
+		if err != nil || len(batchValues) != 4 || batchValues[1] != nil || !bytes.Equal(batchValues[0], pairs[3].Value) || !bytes.Equal(batchValues[2], pairs[2].Value) || !bytes.Equal(batchValues[3], pairs[3].Value) {
+			t.Fatalf("batch order, duplicates or missing slot: %q, %v", batchValues, err)
+		}
+		batchValues[0][0] ^= 1
+		if !bytes.Equal(batchValues[3], pairs[3].Value) {
+			t.Fatal("duplicate batch results share mutable memory")
+		}
+		if value, err := engine.Get(ctx, pairs[3].Key); err != nil || !bytes.Equal(value, pairs[3].Value) {
+			t.Fatalf("batch result changed stored data: %q, %v", value, err)
+		}
 	}
-	if visited != len(pairs) {
-		t.Fatalf("enumeration visited %d entries, want %d", visited, len(pairs))
+	if counter, ok := engine.(Counter); ok {
+		if got, err := counter.Count(ctx); err != nil || got != len(pairs) {
+			t.Fatalf("count: got %d, want %d, error %v", got, len(pairs), err)
+		}
 	}
-	stats, err := engine.StorageStats(ctx)
-	if err != nil {
-		t.Fatal(err)
+	if batchWriter, ok := engine.(BatchWriter); ok {
+		updates := []Pair{{Key: pairs[0].Key, Value: []byte("first")}, {Key: pairs[1].Key, Value: []byte("second")}}
+		if err := batchWriter.PutBatch(ctx, updates); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := engine.Get(ctx, pairs[1].Key); err != nil || string(got) != "second" {
+			t.Fatalf("batch update: got %q, error %v", got, err)
+		}
 	}
-	if stats.primaryBytes < 0 || stats.logBytes < 0 || stats.memoryBytes < 0 || (stats.hasAllocatedBytes && stats.allocatedBytes < 0) {
-		t.Fatalf("storage statistics contain a negative size: %+v", stats)
+	if mixed, ok := engine.(MixedBatcher); ok {
+		mixedValues, err := mixed.MixedBatch(ctx, [][]byte{pairs[2].Key}, []Pair{{Key: pairs[3].Key, Value: []byte("mixed")}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(mixedValues) != 1 || !bytes.Equal(mixedValues[0], pairs[2].Value) {
+			t.Fatalf("mixed transaction read: got %q, want %q", mixedValues, pairs[2].Value)
+		}
+		if got, err := engine.Get(ctx, pairs[3].Key); err != nil || string(got) != "mixed" {
+			t.Fatalf("mixed transaction: got %q, error %v", got, err)
+		}
 	}
-	collections, ok := engine.(collectionEngine)
-	if !ok {
-		t.Fatal("engine does not implement collections")
+	if scanner, ok := engine.(PrefixScanner); ok {
+		visited := 0
+		if err := scanner.ScanPrefix(ctx, nil, func(key, value []byte) error {
+			if len(key) == 0 || value == nil {
+				t.Fatalf("enumeration returned invalid entry %x=%x", key, value)
+			}
+			visited++
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if visited != len(pairs) {
+			t.Fatalf("enumeration visited %d entries, want %d", visited, len(pairs))
+		}
 	}
-	path := [][]byte{[]byte("parent"), []byte("child")}
-	if err := collections.PrepareCollections(ctx, [][][]byte{path}); err != nil {
-		t.Fatal(err)
+	if reporter, ok := engine.(StorageStatsReporter); ok {
+		stats, err := reporter.StorageStats(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stats.PrimaryBytes < 0 || stats.LogBytes < 0 || stats.MemoryBytes < 0 || (stats.HasAllocatedBytes && stats.AllocatedBytes < 0) {
+			t.Fatalf("storage statistics contain a negative size: %+v", stats)
+		}
 	}
-	collectionPair := Pair{Key: []byte("collection-key"), Value: []byte("collection-value")}
-	if err := collections.PutCollectionBatch(ctx, path, []Pair{collectionPair}); err != nil {
-		t.Fatal(err)
+	if collections, ok := engine.(CollectionEngine); ok {
+		path := [][]byte{[]byte("parent"), []byte("child")}
+		if err := collections.PrepareCollections(ctx, [][][]byte{path}); err != nil {
+			t.Fatal(err)
+		}
+		collectionPair := Pair{Key: []byte("collection-key"), Value: []byte("collection-value")}
+		if err := collections.PutCollectionBatch(ctx, path, []Pair{collectionPair}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := collections.GetCollection(ctx, path, collectionPair.Key); err != nil || !bytes.Equal(got, collectionPair.Value) {
+			t.Fatalf("collection read: got %q, want %q, error %v", got, collectionPair.Value, err)
+		}
 	}
-	if got, err := collections.GetCollection(ctx, path, collectionPair.Key); err != nil || !bytes.Equal(got, collectionPair.Value) {
-		t.Fatalf("collection read: got %q, want %q, error %v", got, collectionPair.Value, err)
-	}
-	if ordered, ok := engine.(orderedEngine); ok {
+	if ordered, ok := engine.(OrderedScanner); ok {
 		orderedCount := 0
 		if err := ordered.VisitOrdered(ctx, nil, nil, false, 0, func(_, value []byte) error {
 			if value != nil {
@@ -274,42 +286,113 @@ func testEngineContract(t *testing.T, engine Engine) {
 		t.Fatalf("Put retained input memory: got %q, want %q, error %v", got, wantValue, err)
 	}
 
-	batch := []Pair{{Key: []byte("owned-batch-key"), Value: []byte("owned-batch-value")}}
-	wantBatchKey := bytes.Clone(batch[0].Key)
-	wantBatchValue := bytes.Clone(batch[0].Value)
-	if err := engine.PutBatch(ctx, batch); err != nil {
-		t.Fatal(err)
-	}
-	batch[0].Key[0] = 'x'
-	batch[0].Value[0] = 'x'
-	if got, err := engine.Get(ctx, wantBatchKey); err != nil || !bytes.Equal(got, wantBatchValue) {
-		t.Fatalf("PutBatch retained input memory: got %q, want %q, error %v", got, wantBatchValue, err)
+	if batchWriter, ok := engine.(BatchWriter); ok {
+		batch := []Pair{{Key: []byte("owned-batch-key"), Value: []byte("owned-batch-value")}}
+		wantBatchKey := bytes.Clone(batch[0].Key)
+		wantBatchValue := bytes.Clone(batch[0].Value)
+		if err := batchWriter.PutBatch(ctx, batch); err != nil {
+			t.Fatal(err)
+		}
+		batch[0].Key[0] = 'x'
+		batch[0].Value[0] = 'x'
+		if got, err := engine.Get(ctx, wantBatchKey); err != nil || !bytes.Equal(got, wantBatchValue) {
+			t.Fatalf("PutBatch retained input memory: got %q, want %q, error %v", got, wantBatchValue, err)
+		}
 	}
 	if err := engine.Put(ctx, []byte("empty-value"), nil); err != nil {
 		t.Fatal(err)
 	}
-	if values, err := engine.GetBatch(ctx, [][]byte{[]byte("empty-value"), []byte("absent-value")}); err != nil || len(values) != 2 || values[0] == nil || len(values[0]) != 0 || values[1] != nil {
-		t.Fatalf("empty and missing batch values: %q, %v", values, err)
+	if batchReader, ok := engine.(BatchReader); ok {
+		if values, err := batchReader.GetBatch(ctx, [][]byte{[]byte("empty-value"), []byte("absent-value")}); err != nil || len(values) != 2 || values[0] == nil || len(values[0]) != 0 || values[1] != nil {
+			t.Fatalf("empty and missing batch values: %q, %v", values, err)
+		}
 	}
 
-	beforeDeleteCount, err := engine.Count(ctx)
-	if err != nil {
-		t.Fatal(err)
+	var beforeDeleteCount int
+	counter, hasCount := engine.(Counter)
+	if hasCount {
+		beforeDeleteCount, err = counter.Count(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := engine.Delete(ctx, pairs[0].Key); err != nil {
-		t.Fatal(err)
+	deleted := 0
+	if deleter, ok := engine.(Deleter); ok {
+		if err := deleter.Delete(ctx, pairs[0].Key); err != nil {
+			t.Fatal(err)
+		}
+		deleted++
+		if _, err := engine.Get(ctx, pairs[0].Key); !errors.Is(err, ErrKeyNotFound) {
+			t.Fatalf("deleted read: got %v, want ErrKeyNotFound", err)
+		}
+		if err := deleter.Delete(ctx, pairs[0].Key); err != nil {
+			t.Fatalf("repeated delete: %v", err)
+		}
 	}
-	if _, err := engine.Get(ctx, pairs[0].Key); !errors.Is(err, ErrKeyNotFound) {
-		t.Fatalf("deleted read: got %v, want ErrKeyNotFound", err)
+	if batchDeleter, ok := engine.(BatchDeleter); ok {
+		if err := batchDeleter.DeleteBatch(ctx, [][]byte{pairs[1].Key, pairs[2].Key}); err != nil {
+			t.Fatal(err)
+		}
+		deleted += 2
 	}
-	if err := engine.Delete(ctx, pairs[0].Key); err != nil {
-		t.Fatalf("repeated delete: %v", err)
+	if hasCount && deleted > 0 {
+		if got, err := counter.Count(ctx); err != nil || got != beforeDeleteCount-deleted {
+			t.Fatalf("count after delete: got %d, want %d, error %v", got, beforeDeleteCount-deleted, err)
+		}
 	}
-	if err := engine.DeleteBatch(ctx, [][]byte{pairs[1].Key, pairs[2].Key}); err != nil {
-		t.Fatal(err)
+}
+
+// minimalThreeMethodEngine implements ONLY the required 3-method Engine baseline (Get, Put, Close).
+type minimalThreeMethodEngine struct {
+	data map[string][]byte
+}
+
+func (e *minimalThreeMethodEngine) Get(_ context.Context, key []byte) ([]byte, error) {
+	v, ok := e.data[string(key)]
+	if !ok {
+		return nil, ErrKeyNotFound
 	}
-	if got, err := engine.Count(ctx); err != nil || got != beforeDeleteCount-3 {
-		t.Fatalf("count after delete: got %d, want %d, error %v", got, beforeDeleteCount-3, err)
+	return bytes.Clone(v), nil
+}
+
+func (e *minimalThreeMethodEngine) Put(_ context.Context, key, value []byte) error {
+	if value == nil {
+		e.data[string(key)] = []byte{}
+	} else {
+		e.data[string(key)] = bytes.Clone(value)
+	}
+	return nil
+}
+
+func (e *minimalThreeMethodEngine) Close() error { return nil }
+
+func TestMinimalThreeMethodEngineContractAndCapabilityDetection(t *testing.T) {
+	minimal := &minimalThreeMethodEngine{data: make(map[string][]byte)}
+	if caps := DetectCapabilities(minimal); caps != (EngineCapabilities{}) {
+		t.Fatalf("3-method engine detected unexpected capabilities: %+v", caps)
+	}
+	testEngineContract(t, minimal)
+
+	allEmbedded := EngineCapabilities{
+		Delete: true, GetBatch: true, PutBatch: true, DeleteBatch: true, MixedBatch: true,
+		ScanPrefix: true, OrderedScan: true, Count: true, Sync: true,
+		Collections: true, BucketDelete: true, Validate: true, StorageStats: true,
+	}
+	for _, test := range []struct {
+		name string
+		open func(*testing.T, DurabilityMode) Engine
+	}{
+		{name: "kvlite", open: openTestKVLiteEngine},
+		{name: "bbolt", open: openTestBBoltEngine},
+		{name: "lmdb", open: openTestLMDBEngine},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			engine := test.open(t, DurabilityDurable)
+			defer engine.Close()
+			if got := DetectCapabilities(engine); got != allEmbedded {
+				t.Fatalf("%s capabilities:\n got %+v\nwant %+v", test.name, got, allEmbedded)
+			}
+		})
 	}
 }
 
@@ -352,7 +435,7 @@ func TestDurableEmbeddedEngineReopensWithoutCleanClose(t *testing.T) {
 			err = engine.Put(context.Background(), []byte("crash-key"), []byte("crash-value"))
 		}
 		if err == nil && os.Getenv("KVBENCH_CRASH_DELETE") == "1" {
-			err = engine.Delete(context.Background(), []byte("crash-key"))
+			err = engine.(Deleter).Delete(context.Background(), []byte("crash-key"))
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -499,7 +582,7 @@ func TestLMDBTransactions(t *testing.T) {
 func TestLMDBPutBatchPreservesOrderAndInputOwnership(t *testing.T) {
 	for _, mode := range []DurabilityMode{DurabilityDurable, DurabilityNoCommitSync} {
 		t.Run(string(mode), func(t *testing.T) {
-			engine := openTestLMDBEngine(t, mode)
+			engine := openTestLMDBEngine(t, mode).(*lmdbEngine)
 			defer engine.Close()
 			ctx := t.Context()
 			if err := engine.PutBatch(ctx, nil); err != nil {

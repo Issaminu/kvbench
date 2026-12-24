@@ -179,7 +179,7 @@ func TestDeleteBenchmarkCasesUseUniqueKeys(t *testing.T) {
 }
 
 func TestPersistentBytesIncludesPrimaryAndLog(t *testing.T) {
-	stats := storageStats{primaryBytes: 10, logBytes: 7}
+	stats := StorageStats{PrimaryBytes: 10, LogBytes: 7}
 	if got := persistentBytes(stats); got != 17 {
 		t.Fatalf("persistent bytes: got %d, want 17", got)
 	}

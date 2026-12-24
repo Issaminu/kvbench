@@ -301,6 +301,10 @@ func BenchmarkFocusedWrites(b *testing.B) {
 			b.Fatal(err)
 		}
 		b.Cleanup(func() { closeBenchmarkEngine(b, engine) })
+		batchWriter, ok := engine.(BatchWriter)
+		if !ok {
+			b.Skipf("%s does not support BatchWriter", environment.kind)
+		}
 		b.SetBytes(int64(cycles * 12 * 128))
 		iteration := 0
 		for b.Loop() {
@@ -311,6 +315,7 @@ func BenchmarkFocusedWrites(b *testing.B) {
 				if err != nil {
 					b.Fatal(err)
 				}
+				batchWriter = engine.(BatchWriter)
 			}
 			warmUpHandle(b, engine, setupPairs[0])
 			b.StartTimer()
@@ -323,7 +328,7 @@ func BenchmarkFocusedWrites(b *testing.B) {
 					b.Fatal(err)
 				}
 				batchStart := cycle * 10 % (len(updates) - 9)
-				if err := engine.PutBatch(b.Context(), updates[batchStart:batchStart+10]); err != nil {
+				if err := batchWriter.PutBatch(b.Context(), updates[batchStart:batchStart+10]); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -331,15 +336,17 @@ func BenchmarkFocusedWrites(b *testing.B) {
 		}
 		b.ReportMetric(float64(b.N*cycles*12)/b.Elapsed().Seconds(), "ack-keys/s")
 		b.ReportMetric(float64(b.N*cycles*3)/b.Elapsed().Seconds(), "transactions/s")
-		if err := engine.Validate(b.Context()); err != nil {
+		if err := validateEngine(b.Context(), engine); err != nil {
 			b.Fatal(err)
 		}
-		count, err := engine.Count(b.Context())
-		if err != nil {
-			b.Fatal(err)
-		}
-		if want := records + cycles; count != want {
-			b.Fatalf("database has %d keys, want %d", count, want)
+		if counter, ok := engine.(Counter); ok {
+			count, err := counter.Count(b.Context())
+			if err != nil {
+				b.Fatal(err)
+			}
+			if want := records + cycles; count != want {
+				b.Fatalf("database has %d keys, want %d", count, want)
+			}
 		}
 		for _, pair := range []Pair{updates[0], inserts[0], inserts[len(inserts)-1]} {
 			value, err := engine.Get(b.Context(), pair.Key)
@@ -408,8 +415,13 @@ func benchmarkDatabase(b *testing.B, kind EngineKind, mode DurabilityMode, redis
 			b.Error(err)
 		}
 	})
-	if err := engine.Validate(b.Context()); err != nil {
+	if err := validateEngine(b.Context(), engine); err != nil {
 		b.Fatal(err)
+	}
+	if benchmarkCase.batchSize > 1 && (benchmarkCase.operation == benchmarkUpdate || benchmarkCase.operation == benchmarkInsert) {
+		if _, ok := engine.(BatchWriter); !ok {
+			b.Skipf("%s does not support BatchWriter", kind)
+		}
 	}
 	value, err := engine.Get(b.Context(), setupPairs[0].Key)
 	if err != nil || !bytes.Equal(value, setupPairs[0].Value) {
@@ -442,35 +454,39 @@ func benchmarkDatabase(b *testing.B, kind EngineKind, mode DurabilityMode, redis
 		b.StartTimer()
 		iteration++
 	}
-	if err := engine.Validate(b.Context()); err != nil {
+	if err := validateEngine(b.Context(), engine); err != nil {
 		b.Fatal(err)
 	}
-	count, err := engine.Count(b.Context())
-	if err != nil {
-		b.Fatal(err)
-	}
-	wantCount := benchmarkCase.records
-	if benchmarkCase.operation == benchmarkInsert {
-		wantCount += uniqueWrittenKeys(operationPairs, benchmarkCase, schedule)
-	}
-	if count != wantCount {
-		b.Fatalf("database has %d keys, want %d", count, wantCount)
+	if counter, ok := engine.(Counter); ok {
+		count, err := counter.Count(b.Context())
+		if err != nil {
+			b.Fatal(err)
+		}
+		wantCount := benchmarkCase.records
+		if benchmarkCase.operation == benchmarkInsert {
+			wantCount += uniqueWrittenKeys(operationPairs, benchmarkCase, schedule)
+		}
+		if count != wantCount {
+			b.Fatalf("database has %d keys, want %d", count, wantCount)
+		}
 	}
 	if err := validateStoredPairs(b, engine, setupPairs, operationPairs, benchmarkCase, schedule); err != nil {
 		b.Fatal(err)
 	}
 	b.ReportMetric(float64(b.N*benchmarkCase.operations*benchmarkCase.batchSize)/b.Elapsed().Seconds(), "ack-keys/s")
 	b.ReportMetric(float64(b.Elapsed().Nanoseconds())/float64(b.N*benchmarkCase.operations), "ns/op")
-	stats, err := engine.StorageStats(b.Context())
+	stats, hasStats, err := readStorageStats(b.Context(), engine)
 	if err != nil {
 		b.Fatal(err)
 	}
-	b.ReportMetric(float64(stats.primaryBytes), "primary-B")
-	b.ReportMetric(float64(stats.logBytes), "log-B")
-	b.ReportMetric(float64(stats.primaryBytes+stats.logBytes), "persistent-B")
-	if stats.hasKVLiteWALStats {
-		b.ReportMetric(float64(stats.walBytesWritten), "wal-written-B")
-		b.ReportMetric(float64(stats.checkpointCount), "checkpoints")
+	if hasStats {
+		b.ReportMetric(float64(stats.PrimaryBytes), "primary-B")
+		b.ReportMetric(float64(stats.LogBytes), "log-B")
+		b.ReportMetric(float64(stats.PrimaryBytes+stats.LogBytes), "persistent-B")
+		if stats.WAL != nil {
+			b.ReportMetric(float64(stats.WAL.BytesWritten), "wal-written-B")
+			b.ReportMetric(float64(stats.WAL.CheckpointCount), "checkpoints")
+		}
 	}
 	// Counts for each measured operation. They do not depend on timing.
 	measured := float64(b.N * benchmarkCase.operations)
@@ -482,8 +498,8 @@ func benchmarkDatabase(b *testing.B, kind EngineKind, mode DurabilityMode, redis
 		b.ReportMetric(float64(counters.writeCalls)/measured, "write-calls/op")
 		b.ReportMetric(float64(counters.storageWrittenBytes)/measured, "storage-written-B/op")
 	}
-	if stats.memoryBytes > 0 {
-		b.ReportMetric(float64(stats.memoryBytes), "dataset-memory-B")
+	if hasStats && stats.MemoryBytes > 0 {
+		b.ReportMetric(float64(stats.MemoryBytes), "dataset-memory-B")
 	}
 }
 
@@ -502,11 +518,16 @@ type writeCounters struct {
 // Redis writes in another process, so process counters are not used for Redis.
 func readWriteCounters(b *testing.B, engine Engine, kind EngineKind) writeCounters {
 	b.Helper()
-	stats, err := engine.StorageStats(b.Context())
+	stats, hasStats, err := readStorageStats(b.Context(), engine)
 	if err != nil {
 		b.Fatal(err)
 	}
-	counters := writeCounters{walCommits: stats.walCommitCount, walWrittenBytes: stats.walBytesWritten, hasWAL: stats.hasKVLiteWALStats}
+	var counters writeCounters
+	if hasStats && stats.WAL != nil {
+		counters.walCommits = stats.WAL.CommitCount
+		counters.walWrittenBytes = stats.WAL.BytesWritten
+		counters.hasWAL = true
+	}
 	if kind != EngineRedis {
 		var io processIO
 		io, counters.hasProcessIO = readProcessIO()
@@ -724,7 +745,11 @@ func runBenchmarkOperations(b *testing.B, engine Engine, pairs []Pair, benchmark
 					}
 					continue
 				}
-				if err := engine.PutBatch(b.Context(), pairs[scheduled.pairIndex:scheduled.pairIndex+benchmarkCase.batchSize]); err != nil {
+				batchWriter, ok := engine.(BatchWriter)
+				if !ok {
+					return fmt.Errorf("engine does not support BatchWriter")
+				}
+				if err := batchWriter.PutBatch(b.Context(), pairs[scheduled.pairIndex:scheduled.pairIndex+benchmarkCase.batchSize]); err != nil {
 					return err
 				}
 			case benchmarkMixed:

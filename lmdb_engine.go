@@ -275,20 +275,20 @@ func (engine *lmdbEngine) Count(ctx context.Context) (int, error) {
 	return count, err
 }
 
-func (engine *lmdbEngine) StorageStats(_ context.Context) (storageStats, error) {
-	stats := storageStats{hasAllocatedBytes: true}
+func (engine *lmdbEngine) StorageStats(_ context.Context) (StorageStats, error) {
+	stats := StorageStats{HasAllocatedBytes: true}
 	for _, path := range []string{engine.path, engine.path + "-lock"} {
 		size, err := fileSize(path)
 		if err != nil {
-			return storageStats{}, err
+			return StorageStats{}, err
 		}
 		allocated, available, err := fileAllocatedBytes(path)
 		if err != nil {
-			return storageStats{}, err
+			return StorageStats{}, err
 		}
-		stats.primaryBytes += size
-		stats.allocatedBytes += allocated
-		stats.hasAllocatedBytes = stats.hasAllocatedBytes && available
+		stats.PrimaryBytes += size
+		stats.AllocatedBytes += allocated
+		stats.HasAllocatedBytes = stats.HasAllocatedBytes && available
 	}
 	return stats, nil
 }

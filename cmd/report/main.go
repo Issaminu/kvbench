@@ -251,13 +251,26 @@ func collect(dir string) (report, error) {
 		}
 		byCase[key][row.Engine] = row
 	}
+	engineSet := make(map[string]struct{})
+	for _, row := range r.Results {
+		if row.Metric == "ns/op" {
+			engineSet[row.Engine] = struct{}{}
+		}
+	}
+	var peers []string
+	for name := range engineSet {
+		if name != "kvlite" {
+			peers = append(peers, name)
+		}
+	}
+	slices.Sort(peers)
 	for key, engines := range byCase {
 		kv, ok := engines["kvlite"]
 		if !ok {
 			continue
 		}
 		mode, caseName, _ := strings.Cut(key, "\x00")
-		for _, peer := range []string{"bbolt", "lmdb", "redis"} {
+		for _, peer := range peers {
 			other, ok := engines[peer]
 			if !ok || other.Median == 0 {
 				continue
@@ -385,6 +398,69 @@ func writeGaps(b *strings.Builder, peer, label string, rows []comparison) {
 	b.WriteByte('\n')
 }
 
+// orderedEngines returns the distinct engines present in rows, with "kvlite" first followed by peers alphabetically.
+func orderedEngines(rows []result) []string {
+	seen := make(map[string]struct{})
+	for _, row := range rows {
+		if row.Engine != "" {
+			seen[row.Engine] = struct{}{}
+		}
+	}
+	var engines []string
+	if _, ok := seen["kvlite"]; ok {
+		engines = append(engines, "kvlite")
+		delete(seen, "kvlite")
+	}
+	var rest []string
+	for name := range seen {
+		rest = append(rest, name)
+	}
+	slices.Sort(rest)
+	return append(engines, rest...)
+}
+
+// writeMatrix writes a capability-aware median-time matrix across engines.
+// Cases supported by no engine never appear in timings and are omitted automatically;
+// cases supported by only a subset of engines show "—" for engines that skipped them.
+func writeMatrix(b *strings.Builder, timings []result, engines []string) {
+	if len(engines) < 2 || len(timings) == 0 {
+		return
+	}
+	byCase := make(map[string]map[string]result)
+	var cases []string
+	for _, row := range timings {
+		caseName := strings.TrimSuffix(row.Benchmark, "/"+row.Engine)
+		if byCase[caseName] == nil {
+			byCase[caseName] = make(map[string]result)
+			cases = append(cases, caseName)
+		}
+		byCase[caseName][row.Engine] = row
+	}
+	slices.Sort(cases)
+	b.WriteString("| Case |")
+	for _, engine := range engines {
+		fmt.Fprintf(b, " %s |", engine)
+	}
+	b.WriteString("\n| --- |")
+	for range engines {
+		b.WriteString(" ---: |")
+	}
+	b.WriteByte('\n')
+	for _, caseName := range cases {
+		fmt.Fprintf(b, "| %s |", caseName)
+		rowByEngine := byCase[caseName]
+		for _, engine := range engines {
+			if row, ok := rowByEngine[engine]; ok {
+				fmt.Fprintf(b, " %s |", formatNS(row.Median))
+			} else {
+				b.WriteString(" — |")
+			}
+		}
+		b.WriteByte('\n')
+	}
+	b.WriteByte('\n')
+}
+
 func markdown(r report) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# KVBench report\n\n%d measured samples per case.\n\n", r.ExpectedSamples)
@@ -404,14 +480,28 @@ func markdown(r report) string {
 			caseWord = "case"
 		}
 		fmt.Fprintf(&b, "## %s\n\n%d timed %s.\n\n", mode, len(timings), caseWord)
-		if len(timings) <= 10 && len(r.Comparisons) == 0 {
+		engines := orderedEngines(timings)
+		if len(engines) >= 2 {
+			writeMatrix(&b, timings, engines)
+		} else if len(timings) <= 10 && len(r.Comparisons) == 0 {
 			b.WriteString("| Case | Median (range) |\n| --- | ---: |\n")
 			for _, row := range timings {
 				fmt.Fprintf(&b, "| %s | %s |\n", row.Benchmark, formatRange(row.Median, row.Min, row.Max))
 			}
 			b.WriteByte('\n')
 		}
-		for _, peer := range []string{"bbolt", "lmdb", "redis"} {
+		peerSet := make(map[string]struct{})
+		for _, row := range r.Comparisons {
+			if row.Mode == mode {
+				peerSet[row.Peer] = struct{}{}
+			}
+		}
+		var peers []string
+		for peer := range peerSet {
+			peers = append(peers, peer)
+		}
+		slices.Sort(peers)
+		for _, peer := range peers {
 			var faster, slower []comparison
 			matched, overlapping := 0, 0
 			for _, row := range r.Comparisons {

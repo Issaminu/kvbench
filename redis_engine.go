@@ -294,24 +294,24 @@ func (engine *redisEngine) Validate(ctx context.Context) error {
 	return engine.validatePool()
 }
 
-func (engine *redisEngine) StorageStats(ctx context.Context) (storageStats, error) {
+func (engine *redisEngine) StorageStats(ctx context.Context) (StorageStats, error) {
 	persistence, err := engine.persistenceInfo(ctx)
 	if err != nil {
-		return storageStats{}, err
+		return StorageStats{}, err
 	}
 	logBytes, err := parseRedisMetric(persistence, "aof_current_size")
 	if err != nil {
-		return storageStats{}, err
+		return StorageStats{}, err
 	}
 	memory, err := engine.infoValues(ctx, "memory")
 	if err != nil {
-		return storageStats{}, err
+		return StorageStats{}, err
 	}
 	memoryBytes, err := parseRedisMetric(memory, "used_memory_dataset")
 	if err != nil {
-		return storageStats{}, err
+		return StorageStats{}, err
 	}
-	return storageStats{logBytes: logBytes, memoryBytes: memoryBytes}, nil
+	return StorageStats{LogBytes: logBytes, MemoryBytes: memoryBytes}, nil
 }
 
 func (engine *redisEngine) PrepareCollections(_ context.Context, _ [][][]byte) error {
