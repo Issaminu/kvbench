@@ -598,9 +598,9 @@ fi
 	} | sort -z | while IFS= read -r -d '' source_path; do
 		# Git lists tracked deletions too. Hash only files that are present.
 		if [[ -f "${source_path}" ]]; then
-			shasum -a 256 "${source_path}"
+			printf '%s\0' "${source_path}"
 		fi
-	done
+	done | xargs -0 shasum -a 256
 ) >"${results_dir}/source-sha256.txt"
 
 if [[ "${benchmark_scale}" != "light" ]]; then
