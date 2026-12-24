@@ -1,3 +1,7 @@
+github.com/Issaminu/blackout v0.1.0 h1:NDir+sxyehwwnmEGwasJ25M+yYOpu55XrN5o0FKfoaE=
+github.com/Issaminu/blackout v0.1.0/go.mod h1:G695M4fpY1DXDAe3fh98Mb+d8sfQk/V2ORewnBQau0E=
+github.com/Issaminu/kvlite v0.6.0 h1:hviEwfotfOCDWXMC1WtH2KS3OH34s/N2ErZPLkemVAI=
+github.com/Issaminu/kvlite v0.6.0/go.mod h1:r0i1ORWeA0O12Uw91LozCzTMMZoltsvVpAyevXHmg6g=
 github.com/PowerDNS/lmdb-go v1.9.4 h1:dwbuaifElwgRH4otB8ATxQSOe1qmpGlaGh0gjnBwqqU=
 github.com/PowerDNS/lmdb-go v1.9.4/go.mod h1:+ZhGsv95WRaFnDSQx77ZVLRMB0gFUdX/kBUtAIOiLiU=
 github.com/bsm/ginkgo/v2 v2.12.0 h1:Ny8MWAHyOepLGlLKYmXG4IEkioBysk6GpaRTLC8zwWs=

@@ -82,7 +82,7 @@ Environment overrides:
 | `KVBENCH_GO_MEMORY` | Three quarters of Docker VM memory | Go-container memory limit; accepts Docker values such as `8g` |
 | `KVBENCH_TRACE_VIEW_MAX_MIB` | `256` | Maximum trace size for generating trace wait views |
 
-The runner pins Go and Redis container images. [go.mod](go.mod) pins the database/client dependencies, including the CGO-based LMDB binding, and replaces `github.com/Issaminu/kvlite` with `../kvlite`. When a sibling `../blackout` checkout is present, `run-docker.sh` mounts it read-only too so KVLite's test suite resolves it inside the container. A persistent Docker volume, `kvlite-kvbench-go-cache`, caches Go modules and builds separately from benchmark data.
+The runner pins Go and Redis container images. [go.mod](go.mod) pins the database/client dependencies (including a tagged `github.com/Issaminu/kvlite` release and the CGO-based LMDB binding) with no `replace` directive, so `go test ./...` and `go install github.com/Issaminu/kvbench/cmd/report@latest` work standalone. Inside Docker, `run-docker.sh` configures a temporary `GOWORK` workspace so benchmarks measure the mounted local `KVLITE_DIR` checkout (including working-tree changes), and also mounts a sibling `../blackout` checkout when present. A persistent Docker volume, `kvlite-kvbench-go-cache`, caches Go modules and builds separately from benchmark data.
 
 ## Engine interface & automatic capabilities
 

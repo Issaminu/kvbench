@@ -330,6 +330,7 @@ start_go() {
 		--memory "${go_memory}" \
 		--env GOFLAGS=-buildvcs=false \
 		--env CGO_ENABLED=1 \
+		--env GOWORK=/tmp/kvbench.work \
 		--network "${network_name}" \
 		"${benchmark_data_mount[@]}" \
 		--volume "${cache_volume_name}:/go-cache" \
@@ -339,6 +340,18 @@ start_go() {
 		--workdir "${container_suite_dir}" \
 		"${go_image}" \
 		sleep infinity >/dev/null
+	docker exec "${go_name}" sh -c "
+		{
+			echo 'go 1.26.0'
+			echo 'use ('
+			echo '	${container_kvlite_dir}'
+			echo '	${container_suite_dir}'
+			if [ -f /workspace/blackout/go.mod ]; then
+				echo '	/workspace/blackout'
+			fi
+			echo ')'
+		} > /tmp/kvbench.work
+	"
 }
 trap cleanup EXIT
 

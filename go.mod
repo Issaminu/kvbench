@@ -3,7 +3,7 @@ module github.com/Issaminu/kvbench
 go 1.26.0
 
 require (
-	github.com/Issaminu/kvlite v0.0.0
+	github.com/Issaminu/kvlite v0.6.0
 	github.com/PowerDNS/lmdb-go v1.9.4
 	github.com/redis/go-redis/v9 v9.22.0
 	go.etcd.io/bbolt v1.4.3
@@ -14,5 +14,3 @@ require (
 	go.uber.org/atomic v1.11.0 // indirect
 	golang.org/x/sys v0.30.0 // indirect
 )
-
-replace github.com/Issaminu/kvlite => ../kvlite
