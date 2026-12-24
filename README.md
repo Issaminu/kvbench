@@ -1,12 +1,14 @@
 # KVBench
 
-KVBench compares KVLite, bbolt, LMDB, and Redis through their public APIs. It runs deterministic workloads, checks the stored results, and records timing, storage use, and environment details.
+[![Go 1.26](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go)](https://go.dev/) [![MIT License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+KVBench compares [KVLite](https://github.com/Issaminu/kvlite), bbolt, LMDB, and Redis through their public APIs. It runs deterministic workloads, verifies stored results, automatically detects each engine's supported capabilities, and records timing, storage use, profiles, and environment details.
 
 KVLite, bbolt, and LMDB are embedded databases running inside the Go process. Redis runs as a separate server, so its measurements include the client, server, and network path. The suite uses each engine's native operations and identifies differences in their contracts below.
 
 ## Run locally
 
-Start Docker, then run from this directory. The runner builds and tests inside a pinned Go image; a host Go installation is not required.
+Clone [KVLite](https://github.com/Issaminu/kvlite) as a sibling directory (`../kvlite`) or point `KVLITE_DIR` at a KVLite checkout, start Docker, and run from this directory. The runner builds and tests inside a pinned Go image; a host Go installation is not required.
 
 ```sh
 ./run-docker.sh
@@ -74,12 +76,53 @@ Environment overrides:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
+| `KVLITE_DIR` | `../kvlite` | Path to the KVLite repository checkout mounted into the runner container |
 | `KVBENCH_RESULTS_DIR` | `/tmp/kvlite-kvbench-results` | Output directory |
 | `KVBENCH_CPUSET` | One CPU for focused; up to four otherwise | CPU affinity shared by the Go container and Redis |
 | `KVBENCH_GO_MEMORY` | Three quarters of Docker VM memory | Go-container memory limit; accepts Docker values such as `8g` |
 | `KVBENCH_TRACE_VIEW_MAX_MIB` | `256` | Maximum trace size for generating trace wait views |
 
-The runner pins Go and Redis container images. [go.mod](go.mod) pins the database/client dependencies, including the CGO-based LMDB binding, and uses the current KVLite checkout. A persistent Docker volume, `kvlite-kvbench-go-cache`, caches Go modules and builds separately from benchmark data.
+The runner pins Go and Redis container images. [go.mod](go.mod) pins the database/client dependencies, including the CGO-based LMDB binding, and replaces `github.com/Issaminu/kvlite` with `../kvlite`. When a sibling `../blackout` checkout is present, `run-docker.sh` mounts it read-only too so KVLite's test suite resolves it inside the container. A persistent Docker volume, `kvlite-kvbench-go-cache`, caches Go modules and builds separately from benchmark data.
+
+## Engine interface & automatic capabilities
+
+KVBench keeps the required engine surface minimal and detects every richer capability automatically at runtime via Go type assertions (`DetectCapabilities(engine)` in [`engine.go`](engine.go)).
+
+### Required baseline (`Engine`)
+
+Every benchmarked database must implement only **3 methods**:
+
+| Method | Contract |
+| --- | --- |
+| `Get(ctx, key) ([]byte, error)` | Return an owned copy of the value, or `ErrKeyNotFound` if missing |
+| `Put(ctx, key, value) error` | Store key and value (must not retain caller slices) |
+| `Close() error` | Release engine resources |
+
+### Optional capability interfaces (auto-detected)
+
+| Interface | Methods | Enables |
+| --- | --- | --- |
+| `Deleter` | `Delete(ctx, key)` | Single-key delete benchmarks & contract checks |
+| `BatchReader` | `GetBatch(ctx, keys)` | Batch-read and read-transaction benchmarks |
+| `BatchWriter` | `PutBatch(ctx, pairs)` | Batch-write and combined write-cycle benchmarks (fixture loading falls back to `Put` when absent) |
+| `BatchDeleter` | `DeleteBatch(ctx, keys)` | Batch-delete, space-reuse, tail-reclamation, and reopen-after-delete benchmarks |
+| `MixedBatcher` | `MixedBatch(ctx, keys, pairs)` | Combined read/write transaction benchmarks |
+| `PrefixScanner` | `ScanPrefix(ctx, prefix, visit)` | Prefix-enumeration benchmarks (post-benchmark validation falls back to `Get` when absent) |
+| `OrderedScanner` | `VisitOrdered(ctx, start, end, reverse, limit, visit)` | Ordered seek, range, and reverse scan benchmarks |
+| `Counter` | `Count(ctx)` | Key-count verification after benchmarks |
+| `Syncer` | `Sync(ctx)` | Explicit storage-sync benchmarks |
+| `CollectionEngine` | `PrepareCollections`, `PutCollectionBatch`, `GetCollection` | Multi-collection / nested-bucket read & write benchmarks |
+| `BucketDeleter` | `PrepareBucket`, `DeleteBucket`, `BucketExists` | Native whole-bucket deletion benchmarks |
+| `Validator` | `Validate(ctx)` | Post-benchmark storage/durability setting verification |
+| `StorageStatsReporter` | `StorageStats(ctx)` | Storage-size metrics (`primary-B`, `log-B`, `os-allocated-B`, and optional `WAL`/`Allocation` counters) |
+
+### How capabilities play out in runs and reports
+
+- **Timed benchmarks skip unsupported capabilities automatically:** Each benchmark checks the required interface on the opened engine and skips cleanly (`b.Skipf`) if unsupported — timed loops never silently emulate missing capabilities, so comparisons remain apples-to-apples.
+- **Capability-aware Markdown report (`cmd/report`):**
+  - Capabilities supported by **no engine** in a run produce no timing rows and are **omitted** from `report.md`.
+  - Capabilities supported by **some engines and not others** appear in the per-mode comparison matrix (`| Case | kvlite | ... |`) with formatted medians for supporting engines and **`—`** for engines that skipped them.
+  - Peer comparison sections and engine columns are discovered dynamically from the results.
 
 ## Workload coverage
 
@@ -209,17 +252,22 @@ Profiles include fixture setup, final checks, and profiling overhead; use unprof
 
 Trace wait views (`net`, `sync`, `syscall`, `sched`) are skipped above the configured trace-size limit to bound conversion memory. The case then contains `wait-views-skipped.txt`.
 
-## Run benchmarks on GitHub Actions
+## Development & CI
 
-The [KVBench workflow](../../.github/workflows/kvbench.yml) uses this Docker runner. Pull requests run `light`/`focused`; pushes to main run `medium`/`all`. Both select all four engines and skip preliminary tests already covered by the [test workflow](../../.github/workflows/ci.yml).
-
-Manual runs default to `medium`/`all` with all engines and retain preliminary tests. They measure committed code at the selected ref, not local working-tree changes:
+Run the contract, schedule, and report generator tests locally:
 
 ```sh
-gh workflow run kvbench.yml --ref my-benchmark-branch \
-  -f scale=medium -f workload=all -f engines=kvlite,bbolt,lmdb,redis
-gh run list --workflow kvbench.yml --branch my-benchmark-branch
-gh run download RUN_ID
+go vet ./...
+go test -race -count=1 ./...
 ```
 
-Manual inputs also accept an exact `case` and `profiling=true`. Reports, raw samples, environment records, and profiles are saved in the `kvbench-RUN_ID-RUN_ATTEMPT` artifact for 14 days. Check environment records when comparing separate runs: GitHub-hosted machine and storage variation can affect timings.
+The [CI workflow](.github/workflows/ci.yml) checks out `kvbench` alongside sibling `Issaminu/kvlite` and runs `go vet ./...` and `go test -race ./...` on every push and pull request.
+
+## Related repositories
+
+- [KVLite](https://github.com/Issaminu/kvlite) — embedded B+ tree key/value database for Go
+- [Blackout](https://github.com/Issaminu/blackout) — deterministic simulation testing framework for Go KV engines
+
+## License
+
+KVBench is available under the [MIT License](LICENSE).
