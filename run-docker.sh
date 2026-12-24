@@ -28,6 +28,10 @@ else
 	container_suite_dir="/workspace/kvbench"
 	container_kvlite_dir="/workspace/kvlite"
 	extra_suite_mount=(--mount "type=bind,source=${suite_dir},target=/workspace/kvbench,readonly")
+	if [[ -f "${repository_dir}/../blackout/go.mod" ]]; then
+		blackout_dir="$(cd "${repository_dir}/../blackout" && pwd)"
+		extra_suite_mount+=(--mount "type=bind,source=${blackout_dir},target=/workspace/blackout,readonly")
+	fi
 fi
 readonly container_suite_dir container_kvlite_dir
 results_dir="${KVBENCH_RESULTS_DIR:-/tmp/kvlite-kvbench-results}"
