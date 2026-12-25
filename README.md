@@ -80,6 +80,7 @@ Environment overrides:
 | `KVBENCH_RESULTS_DIR` | `/tmp/kvlite-kvbench-results` | Output directory |
 | `KVBENCH_CPUSET` | One CPU for focused; up to four otherwise | CPU affinity shared by the Go container and Redis |
 | `KVBENCH_GO_MEMORY` | Three quarters of Docker VM memory | Go-container memory limit; accepts Docker values such as `8g` |
+| `KVBENCH_PROFILE_REPEATS` | `5`, or the number of measured rounds when that is lower | Repeats of each profiled case |
 | `KVBENCH_TRACE_VIEW_MAX_MIB` | `256` | Maximum trace size for generating trace wait views |
 
 The runner pins Go and Redis container images. [go.mod](go.mod) pins the database/client dependencies (including a tagged `github.com/Issaminu/kvlite` release and the CGO-based LMDB binding) with no `replace` directive, so `go test ./...` and `go install github.com/Issaminu/kvbench/cmd/report@latest` work standalone. Inside Docker, `run-docker.sh` configures a temporary `GOWORK` workspace so benchmarks measure the mounted local `KVLITE_DIR` checkout (including working-tree changes), and also mounts a sibling `../blackout` checkout when present. A persistent Docker volume, `kvlite-kvbench-go-cache`, caches Go modules and builds separately from benchmark data.
@@ -246,7 +247,7 @@ Profiling runs **after** the normal, unprofiled measurements. Select engines to 
 
 Use `--profile` to profile every selected engine, or combine profiling with `--case` to inspect one case. `--profile` and `--profile-engines` are alternatives. Profiling the full large matrix adds substantial runtime and output.
 
-Each selected case is repeated once per measured round with CPU/allocation profiles and an execution trace. The report normalizes sampled CPU time and allocation bytes by the repeat count. It suppresses CPU rankings below 200 ms of total sampled CPU time and marks rankings below 1 second as limited.
+Each selected case runs five times, or three times at light scale, with CPU/allocation profiles and an execution trace. Set `KVBENCH_PROFILE_REPEATS` to a higher value when a short case needs more CPU samples. The report normalizes sampled CPU time and allocation bytes by the repeat count. It suppresses CPU rankings below 200 ms of total sampled CPU time and marks rankings below 1 second as limited.
 
 Profiles include fixture setup, final checks, and profiling overhead; use unprofiled timings to assess speed. Redis profiles cover the Go client, and LMDB CPU attribution inside native C code may be incomplete. Raw profiles and full function lists are saved under `profiles/`.
 

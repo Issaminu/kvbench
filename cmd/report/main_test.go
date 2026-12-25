@@ -39,7 +39,7 @@ func TestMarkdownMatrixOmitsUnsupportedAndDashesPartialCapabilities(t *testing.T
 func TestCollect(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
-		"environment.txt":    "Measured rounds: 2\nMeasured samples: 2\n",
+		"environment.txt":    "Measured rounds: 4\nProfile repeats: 2\nMeasured samples: 2\n",
 		"durable.txt":        "BenchmarkRead/scale=light/kvlite-8 1 100 ns/op 10 B/op\nBenchmarkRead/scale=light/bbolt 1 50 ns/op 5 B/op\nBenchmarkRead/scale=light/kvlite 1 120 ns/op 12 B/op\nBenchmarkRead/scale=light/bbolt-8 1 60 ns/op 6 B/op\n",
 		"no-commit-sync.txt": "BenchmarkWrite/scale=light/kvlite 1 200 ns/op\nBenchmarkWrite/scale=light/kvlite 1 220 ns/op\n",
 	}
@@ -108,7 +108,7 @@ func TestProfileReport(t *testing.T) {
 		}
 	}
 	r := report{
-		Environment: "Measured rounds: 3\n",
+		Environment: "Measured rounds: 4\nProfile repeats: 3\n",
 		Results:     []result{{Mode: "durable", Benchmark: name, Engine: "kvlite", Metric: "ns/op", Median: 42}},
 		Comparisons: []comparison{{Mode: "durable", Case: "BenchmarkRead/scale=light", Peer: "bbolt", SlowerByPct: 30}},
 	}
@@ -154,7 +154,7 @@ func TestProfileLeadsStayShort(t *testing.T) {
 func TestProfiledEngines(t *testing.T) {
 	dir := t.TempDir()
 	files := map[string]string{
-		"environment.txt":    "Measured rounds: 2\nMeasured samples: 2\nProfiled engines: kvlite\n",
+		"environment.txt":    "Measured rounds: 4\nProfile repeats: 2\nMeasured samples: 2\nProfiled engines: kvlite\n",
 		"durable.txt":        "BenchmarkRead/scale=light/kvlite 1 100 ns/op\nBenchmarkRead/scale=light/bbolt 1 50 ns/op\nBenchmarkRead/scale=light/kvlite 1 110 ns/op\nBenchmarkRead/scale=light/bbolt 1 60 ns/op\n",
 		"no-commit-sync.txt": "",
 	}
@@ -209,7 +209,7 @@ func TestLMDBReport(t *testing.T) {
 		}
 	}
 	for name, content := range map[string]string{
-		"environment.txt": "Measured rounds: 2\nMeasured samples: 2\n",
+		"environment.txt": "Measured rounds: 4\nProfile repeats: 2\nMeasured samples: 2\n",
 		"durable.txt":     raw.String(), "no-commit-sync.txt": "",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {

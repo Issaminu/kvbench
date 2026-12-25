@@ -304,6 +304,12 @@ if [[ ! "${docker_memory_bytes}" =~ ^[1-9][0-9]*$ ]]; then
 fi
 readonly go_memory="${KVBENCH_GO_MEMORY:-$((docker_memory_bytes / 4 * 3))}"
 # Skip the trace wait views when trace.out is larger than this many MiB. Conversion can need many times the trace size in memory.
+# Profiles need enough CPU samples, not one repeat for each measured round.
+readonly profile_repeats="${KVBENCH_PROFILE_REPEATS:-$((measured_count < 5 ? measured_count : 5))}"
+if [[ ! "${profile_repeats}" =~ ^[1-9][0-9]*$ ]]; then
+	echo "KVBENCH_PROFILE_REPEATS must be a whole number above zero" >&2
+	exit 1
+fi
 readonly trace_view_max_mib="${KVBENCH_TRACE_VIEW_MAX_MIB:-256}"
 if [[ ! "${trace_view_max_mib}" =~ ^[0-9]+$ ]]; then
 	echo "KVBENCH_TRACE_VIEW_MAX_MIB must be a whole number of MiB" >&2
@@ -580,6 +586,7 @@ verify_redis_reopen_after_kill() {
 	echo "Measured samples: $((measured_count * samples_per_round))"
 	echo "Profile every selected case: ${profile_enabled}"
 	echo "Profiled engines: ${profile_engines}"
+	echo "Profile repeats: ${profile_repeats}"
 	echo "Benchmark filter: ${benchmark_filter}"
 	echo "CPU set: ${cpu_set}"
 	echo "Go container memory limit: ${go_memory}"

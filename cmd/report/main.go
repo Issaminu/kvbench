@@ -578,7 +578,7 @@ func listCases(dir string, output io.Writer, engines ...string) error {
 	if err != nil {
 		return err
 	}
-	rounds, err := roundCount(r.Environment)
+	wantRepeats, err := profileRepeats(r.Environment)
 	if err != nil {
 		return err
 	}
@@ -593,23 +593,23 @@ func listCases(dir string, output io.Writer, engines ...string) error {
 			filters[i] = "^" + regexp.QuoteMeta(part) + "$"
 		}
 		count++
-		if _, err := fmt.Fprintf(output, "%04d\t%s\t%s\t%s\t%s\t%d\n", count, row.Mode, row.Benchmark, row.Engine, strings.Join(filters, "/"), rounds); err != nil {
+		if _, err := fmt.Fprintf(output, "%04d\t%s\t%s\t%s\t%s\t%d\n", count, row.Mode, row.Benchmark, row.Engine, strings.Join(filters, "/"), wantRepeats); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func roundCount(environment string) (int, error) {
+func profileRepeats(environment string) (int, error) {
 	for line := range strings.SplitSeq(environment, "\n") {
-		if value, ok := strings.CutPrefix(line, "Measured rounds: "); ok {
+		if value, ok := strings.CutPrefix(line, "Profile repeats: "); ok {
 			n, err := strconv.Atoi(strings.TrimSpace(value))
 			if err == nil && n > 0 {
 				return n, nil
 			}
 		}
 	}
-	return 0, errors.New("environment.txt has no valid Measured rounds value")
+	return 0, errors.New("environment.txt has no valid Profile repeats value")
 }
 
 func firstHotspot(h []hotspot) string {
@@ -702,7 +702,7 @@ func readProfiles(dir string, r report) ([]caseProfile, error) {
 	if len(index) == 0 {
 		return nil, errors.New("profile index is empty")
 	}
-	rounds, err := roundCount(r.Environment)
+	wantRepeats, err := profileRepeats(r.Environment)
 	if err != nil {
 		return nil, err
 	}
@@ -719,7 +719,7 @@ func readProfiles(dir string, r report) ([]caseProfile, error) {
 			return nil, fmt.Errorf("invalid profile index row %q", line)
 		}
 		repeats, err := strconv.Atoi(fields[5])
-		if err != nil || repeats != rounds {
+		if err != nil || repeats != wantRepeats {
 			return nil, fmt.Errorf("invalid profile repeat count in %q", line)
 		}
 		p := caseProfile{ID: fields[0], Mode: fields[1], Benchmark: fields[2], Engine: fields[3], Repeats: repeats, MedianNSPerOp: known[fields[1]+"\x00"+fields[2]].Median}
