@@ -1,0 +1,42 @@
+{
+  "group": "latency",
+  "description": "The time of each call. The clock reads add a small cost, so use the point groups for throughput.",
+  "workload": "reads",
+  "select": {
+    "focused": [],
+    "light": ["read/clients=8", "update/clients=8", "mixed/clients=8"],
+    "medium": ["read/clients=8", "update/clients=8", "mixed/clients=8"]
+  },
+  "cases": [
+    {
+      "name": "read/clients=${clients}",
+      "matrix": {"clients": [1, 8, 32]},
+      "modes": ["durable"],
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "get", "order": "random", "calls": "${records}", "clients": "${clients}"},
+        {"op": "get", "order": "random", "calls": "${latency_reads}", "clients": "${clients}", "latency": true, "time": "main"}
+      ]
+    },
+    {
+      "name": "update/clients=${clients}",
+      "matrix": {"clients": [1, 8, 32]},
+      "workload": "writes",
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "put", "order": "random", "calls": "${latency_updates}", "value": 128, "clients": "${clients}", "latency": true, "time": "main"}
+      ]
+    },
+    {
+      "name": "mixed/clients=${clients}",
+      "matrix": {"clients": [1, 8, 32]},
+      "workload": "mixed",
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "mixed", "order": "uniform", "read_percent": 95, "calls": "${latency_mixed}", "value": 128, "clients": "${clients}", "latency": true, "time": "main"}
+      ]
+    }
+  ]
+}

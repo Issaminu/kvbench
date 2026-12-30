@@ -1,0 +1,29 @@
+{
+  "group": "point-mixed",
+  "description": "Point reads and point updates in one stream. Each client updates its own keys and reads all keys.",
+  "workload": "mixed",
+  "select": {
+    "focused": [],
+    "light": ["read=95/value=128/clients=8"],
+    "medium": ["read=95/value=128/clients=8", "read=50/value=128/clients=8", "read=95/value=65536/clients=1"]
+  },
+  "cases": [
+    {
+      "name": "read=${read}/value=128/clients=${clients}",
+      "matrix": {"read": [95, 50], "clients": [1, 8, 32]},
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "mixed", "order": "uniform", "read_percent": "${read}", "calls": "${mixed_operations}", "value": 128, "clients": "${clients}", "time": "main"}
+      ]
+    },
+    {
+      "name": "read=95/value=65536/clients=1",
+      "load": {"records": "${large_records}", "value": 65536},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "mixed", "order": "uniform", "read_percent": 95, "calls": "${large_reads}", "value": 65536, "time": "main"}
+      ]
+    }
+  ]
+}

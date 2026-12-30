@@ -1,273 +1,213 @@
 # KVBench
 
-[![Go 1.26](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go)](https://go.dev/) [![MIT License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![MIT License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-KVBench compares [KVLite](https://github.com/Issaminu/kvlite), bbolt, LMDB, and Redis through their public APIs. It runs deterministic workloads, verifies stored results, automatically detects each engine's supported capabilities, and records timing, storage use, profiles, and environment details.
+KVBench compares embedded key/value databases. JSON files define every benchmark one time. A small driver for each language runs the same calls on its databases, so each database runs in its own language.
 
-KVLite, bbolt, and LMDB are embedded databases running inside the Go process. Redis runs as a separate server, so its measurements include the client, server, and network path. The suite uses each engine's native operations and identifies differences in their contracts below.
-
-## Run locally
-
-Clone [KVLite](https://github.com/Issaminu/kvlite) as a sibling directory (`../kvlite`) or point `KVLITE_DIR` at a KVLite checkout, start Docker, and run from this directory. The runner builds and tests inside a pinned Go image; a host Go installation is not required.
-
-```sh
-./run-docker.sh
-```
-
-The default is `light`, with the `focused` workload and all four engines. For broader coverage or disk-backed measurements:
-
-```sh
-./run-docker.sh medium
-./run-docker.sh large --storage=volume
-```
-
-Select engines and workloads to limit a run:
-
-```sh
-./run-docker.sh light --engines=kvlite,lmdb --storage=volume
-./run-docker.sh medium --workloads=reads --engines=kvlite,bbolt,lmdb
-```
-
-### Scales and workloads
-
-| Scale | Coverage | Measured samples per case | Default workload | Default storage |
-| --- | --- | ---: | --- | --- |
-| `light` | Small fixtures and case set | 6: 3 rounds of 2 samples | `focused` | `tmpfs` |
-| `medium` | Selected cases from each group | 10 | `all` | `volume` |
-| `large` | Complete case matrix | 15 | `all` | `volume` |
-
-Every scale runs one unrecorded warm-up round. Engine order and durability-mode order rotate across measured rounds. Each sample performs a fixed amount of work rather than calibrating a different operation count for each engine.
-
-| Workload | Operations selected |
+| Driver | Engines |
 | --- | --- |
-| `focused` | Random point reads, a combined point-update/insert/10-key-batch-update cycle, and random point deletes |
-| `reads` | Point and batch reads, read transactions, enumeration, ordered access, access distributions, read latency, and collection reads |
-| `writes` | Updates, inserts, batch writes, explicit sync, deletes, space reuse/recovery, write latency, and collection writes |
-| `deletes` | Key and bucket deletion, delete visibility, space reuse/recovery, and reopen after deletion |
-| `mixed` | Read/write mixes, mixed transactions, batch writes, and mixed latency |
-| `all` | Every group available at the selected scale |
+| [Go](drivers/go) | [`kvlite`](https://github.com/Issaminu/kvlite), [`bbolt`](https://github.com/etcd-io/bbolt), [`pebble`](https://github.com/cockroachdb/pebble), [`badger`](https://github.com/dgraph-io/badger) |
+| [C](drivers/c) | [`lmdb`](https://github.com/LMDB/lmdb), [`libmdbx`](https://github.com/erthink/libmdbx), [`sqlite`](https://sqlite.org) |
+| [C++](drivers/cpp) | [`rocksdb`](https://github.com/meta/rocksdb) |
+| [Rust](drivers/rust) | [`redb`](https://github.com/cberner/redb), [`fjall`](https://github.com/fjall-rs/fjall) |
+| [Java](drivers/java) | [`h2-mvstore`](https://h2database.com/html/mvstore.html) |
 
-Focused runs use one CPU by default; wider workloads use up to four. Medium and large run correctness tests before measurement. Light skips these tests, but the Redis contract test still runs whenever Redis is selected.
+```text
+benchmarks/*.json  ->  kvbench  ->  plan file  ->  driver (one new process)  ->  raw measurements  ->  report
+```
 
-### Runner options
+| Part | Contents |
+| --- | --- |
+| [benchmarks/](benchmarks/README.md) | The benchmark definitions |
+| [cmd/kvbench](cmd/kvbench), [internal/](internal) | The tool: it makes the plans, starts the drivers, calculates the metrics, and writes the report |
+| [drivers/](drivers) | One directory for each language |
+| [run-verdict.sh](run-verdict.sh), [verdict/](verdict) | Run the tool on Verdict |
+| [docs/driver-protocol.md](docs/driver-protocol.md) | The rules of a driver |
 
-Options may appear in any order.
+A plan file has the exact keys, values, calls, and expected results of one case. Thus a driver has no benchmark logic, and each language does the same work.
+
+## Run
+
+The tool needs Go 1.26 and the compiler of each driver that you select: a C and C++ compiler with `make`, Rust 1.95 or later, or Java 21 or later. The first build of `rocksdb` takes some minutes. `~/.cache/kvbench` keeps the result.
+
+```sh
+go run ./cmd/kvbench list -scale medium                      # Print the cases.
+go run ./cmd/kvbench check                                   # Check the results of every case. This command measures nothing.
+go run ./cmd/kvbench check -engines kvlite,lmdb,redb
+go run ./cmd/kvbench run -engines kvlite,bbolt -workloads reads
+go run ./cmd/kvbench run -case point-read/random/value=128/clients=1 -mode durable
+```
+
+The Go driver uses the KVLite release in [drivers/go/go.mod](drivers/go/go.mod). To measure a KVLite checkout with its uncommitted changes, make a `go.work` file above both repositories:
+
+```sh
+go work init ./kvlite ./kvbench ./kvbench/drivers/go
+```
+
+Run `check` before a measurement. For results that you compare or publish, use a machine without other work, or Verdict.
+
+### Run on Verdict
+
+[Verdict](https://verdict.build) runs a command in rounds on dedicated processor cores (Linux, x86-64). `run-verdict.sh` runs KVBench there with fixed compiler versions. It uses the KVLite checkout in `../kvlite`, or in `KVLITE_DIR`. It uploads the KVLite and KVBench files, with uncommitted changes, but without the files that Git ignores.
+
+```sh
+./run-verdict.sh engines -scale test -- --local --rounds 1            # Test the commands on this machine: no upload, no cost.
+./run-verdict.sh engines -scale light -- --rounds 1 --max-usd 2       # Find the time and the cost of one round.
+./run-verdict.sh engines -scale large                                 # Measure all engines.
+./run-verdict.sh compare main -scale light                            # Compare the KVLite working tree with main.
+./run-verdict.sh import RUN_ID                                        # Write the usual report from the log of a run.
+```
+
+- `engines` runs the same code on both sides, so 5 rounds give 10 samples of each case. The import puts both sides in one report.
+- `compare` runs only `kvlite`, if `-engines` does not select more. Read the result of each case. The total time of Verdict also has the load of the data and the start of each process. The import writes one report for each side.
+- The build runs one round before the measurement. A wrong result stops the run.
+- A run has no spending limit without `--max-usd`.
+- The disk of Verdict is usually faster than a normal SSD, so do not compare its durable times with another machine.
+
+### Options
 
 | Option | Purpose |
 | --- | --- |
-| `--engines=kvlite,bbolt,lmdb,redis` | Comma-separated engine selection; defaults to all four |
-| `--workloads=focused\|reads\|writes\|deletes\|mixed\|all` | Select workload groups |
-| `--storage=tmpfs\|volume` | Select the benchmark data storage |
-| `--case=MODE:CASE` | Run one exact case in one durability mode |
-| `--profile` | Profile all selected engines and cases after timing |
-| `--profile-engines=kvlite,lmdb` | Profile only these engines while timing all selected engines |
-| `--skip-tests` | Skip preliminary tests except the Redis contract test |
+| `-scale` | `light`, `medium`, or `large`. `check` uses `test` by default |
+| `-workloads` | `focused`, `reads`, `writes`, `deletes`, `mixed`, or `all` |
+| `-case`, `-mode` | One exact case name, and one durability mode |
+| `-engines` | Engines, separated by commas |
+| `-rounds`, `-warmup-rounds` | Measured rounds (6 at light, 10 at medium, 15 at large) and rounds before the measurement (1) |
+| `-profile-engines`, `-profile-repeats` | Engines to profile after the measurement, and the runs of each case (5) |
+| `-baseline` | Engine that the report compares with the others (`kvlite`, or the first engine if `kvlite` is not selected) |
+| `-launcher` | Program that starts each driver process |
 
-`tmpfs` stores benchmark files in container memory. It is useful for quick comparisons but does not measure physical-device synchronization latency. The runner skips its Redis restart durability probe on tmpfs. `volume` uses a temporary Docker volume and measures the Docker host or virtual-machine storage path.
+## Method
 
-To select one case, copy its name from a report, without the final engine name, and prefix it with `durable:` or `no-commit-sync:`. The scale and workload must include that case. When `--case` is supplied without a workload, the runner selects `all`.
-
-```sh
-./run-docker.sh light --engines=kvlite,lmdb --storage=volume \
-  --case=durable:BenchmarkAcknowledgedOperations/scale=light/durable/read/random/value=65536/clients=1
-```
-
-Environment overrides:
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `KVLITE_DIR` | `../kvlite` | Path to the KVLite repository checkout mounted into the runner container |
-| `KVBENCH_RESULTS_DIR` | `/tmp/kvlite-kvbench-results` | Output directory |
-| `KVBENCH_CPUSET` | One CPU for focused; up to four otherwise | CPU affinity shared by the Go container and Redis |
-| `KVBENCH_GO_MEMORY` | Three quarters of Docker VM memory | Go-container memory limit; accepts Docker values such as `8g` |
-| `KVBENCH_PROFILE_REPEATS` | `5`, or the number of measured rounds when that is lower | Repeats of each profiled case |
-| `KVBENCH_TRACE_VIEW_MAX_MIB` | `256` | Maximum trace size for generating trace wait views |
-
-The runner pins Go and Redis container images. [go.mod](go.mod) pins the database/client dependencies (including a tagged `github.com/Issaminu/kvlite` release and the CGO-based LMDB binding) with no `replace` directive, so `go test ./...` and `go install github.com/Issaminu/kvbench/cmd/report@latest` work standalone. Inside Docker, `run-docker.sh` configures a temporary `GOWORK` workspace so benchmarks measure the mounted local `KVLITE_DIR` checkout (including working-tree changes), and also mounts a sibling `../blackout` checkout when present. A persistent Docker volume, `kvlite-kvbench-go-cache`, caches Go modules and builds separately from benchmark data.
-
-## Engine interface & automatic capabilities
-
-KVBench keeps the required engine surface minimal and detects every richer capability automatically at runtime via Go type assertions (`DetectCapabilities(engine)` in [`engine.go`](engine.go)).
-
-### Required baseline (`Engine`)
-
-Every benchmarked database must implement only **3 methods**:
-
-| Method | Contract |
-| --- | --- |
-| `Get(ctx, key) ([]byte, error)` | Return an owned copy of the value, or `ErrKeyNotFound` if missing |
-| `Put(ctx, key, value) error` | Store key and value (must not retain caller slices) |
-| `Close() error` | Release engine resources |
-
-### Optional capability interfaces (auto-detected)
-
-| Interface | Methods | Enables |
-| --- | --- | --- |
-| `Deleter` | `Delete(ctx, key)` | Single-key delete benchmarks & contract checks |
-| `BatchReader` | `GetBatch(ctx, keys)` | Batch-read and read-transaction benchmarks |
-| `BatchWriter` | `PutBatch(ctx, pairs)` | Batch-write and combined write-cycle benchmarks (fixture loading falls back to `Put` when absent) |
-| `BatchDeleter` | `DeleteBatch(ctx, keys)` | Batch-delete, space-reuse, tail-reclamation, and reopen-after-delete benchmarks |
-| `MixedBatcher` | `MixedBatch(ctx, keys, pairs)` | Combined read/write transaction benchmarks |
-| `PrefixScanner` | `ScanPrefix(ctx, prefix, visit)` | Prefix-enumeration benchmarks (post-benchmark validation falls back to `Get` when absent) |
-| `OrderedScanner` | `VisitOrdered(ctx, start, end, reverse, limit, visit)` | Ordered seek, range, and reverse scan benchmarks |
-| `Counter` | `Count(ctx)` | Key-count verification after benchmarks |
-| `Syncer` | `Sync(ctx)` | Explicit storage-sync benchmarks |
-| `CollectionEngine` | `PrepareCollections`, `PutCollectionBatch`, `GetCollection` | Multi-collection / nested-bucket read & write benchmarks |
-| `BucketDeleter` | `PrepareBucket`, `DeleteBucket`, `BucketExists` | Native whole-bucket deletion benchmarks |
-| `Validator` | `Validate(ctx)` | Post-benchmark storage/durability setting verification |
-| `StorageStatsReporter` | `StorageStats(ctx)` | Storage-size metrics (`primary-B`, `log-B`, `os-allocated-B`, and optional `WAL`/`Allocation` counters) |
-
-### How capabilities play out in runs and reports
-
-- **Timed benchmarks skip unsupported capabilities automatically:** Each benchmark checks the required interface on the opened engine and skips cleanly (`b.Skipf`) if unsupported — timed loops never silently emulate missing capabilities, so comparisons remain apples-to-apples.
-- **Capability-aware Markdown report (`cmd/report`):**
-  - Capabilities supported by **no engine** in a run produce no timing rows and are **omitted** from `report.md`.
-  - Capabilities supported by **some engines and not others** appear in the per-mode comparison matrix (`| Case | kvlite | ... |`) with formatted medians for supporting engines and **`—`** for engines that skipped them.
-  - Peer comparison sections and engine columns are discovered dynamically from the results.
-
-## Workload coverage
-
-Case availability and fixture sizes depend on the scale. Case names record the operation, key/value sizes, client count, batch size, and other relevant parameters.
-
-| Group | Coverage | Engines |
-| --- | --- | --- |
-| Acknowledged operations | Point reads, hit/miss ratios, updates, inserts, value growth/shrink, write batches, and read/write mixes | All four |
-| Batch reads | Ordered, shuffled, random, and repeated requests; hits and misses; 32- and 256-key calls | All four |
-| Batch writes | Sequential/random updates, repeated keys, changing values, and fragmented large-value inserts | All four |
-| Read and mixed transactions | Multiple operations within one transaction; different batch sizes and read/write ratios | All four |
-| Explicit sync | Batch writes followed by an explicit sync, starting in `no-commit-sync` mode | KVLite, bbolt, LMDB |
-| Enumeration | Prefix scans at 0%, 1%, 10%, and 100% selectivity | All four |
-| Ordered operations | Seek, range scans, and forward/reverse iteration | KVLite, bbolt, LMDB |
-| Access distribution | Uniform and 80/20 hot-set reads at different record counts | All four |
-| Latency | Point reads, updates, and mixed work at 1, 8, and 32 clients | All four |
-| Collections | Reads and writes across collection counts and path depths | All four, with different collection models |
-| Lifecycle | Create/load/close, clean open, close after writes, and recovery after a killed writer | KVLite, bbolt, LMDB |
-| Deletion and space recovery | Existing/missing keys, single/batch deletes, post-delete reads, reuse cycles, tail reclamation, and reopen | All four where supported; bucket deletion uses the embedded engines |
-
-Large-entry cases include 64 KiB values, 1 MiB value reads, and 32 KiB keys. Light includes a subset of the 64 KiB cases outside `focused`; medium and large expand coverage. **LMDB skips the 32 KiB key cases because its key limit is 511 bytes.** Skipped or unsupported cases are not treated as completed measurements.
-
-## Comparison contract
-
-### API boundaries
-
-| Operation | KVLite | bbolt | LMDB | Redis |
-| --- | --- | --- | --- | --- |
-| Point read | `DB.Get` | One read transaction | One read transaction | `GET` |
-| Batch read | `DB.GetBatch` | One read transaction | One read transaction | `MGET` |
-| Point write/delete | `DB.Put` / `DB.Delete` | `Update`; concurrent durable calls use `Batch` | One write transaction | `SET` / `DEL` |
-| Batch write | `DB.PutBatch` | One write transaction | One write transaction with a cursor | Atomic `MSET` |
-| Batch delete | `DB.DeleteBatch` | One write transaction | One write transaction | Variadic `DEL` |
-| Mixed transaction | Bucket batch methods within one `Update` | One write transaction | One write transaction | `MULTI` / `EXEC` |
-| Prefix enumeration | Ordered prefix scan | Ordered prefix cursor | Ordered prefix cursor | `SCAN` and `MGET` |
-| Key count | Cursor scan | Cursor scan | Cursor scan | `DBSIZE` |
-| Collection storage | Nested buckets | Nested buckets | Flat named databases | Logical key prefixes |
-| Whole collection delete | `DB.DeleteBucket` | `Tx.DeleteBucket` | Drop named database | Not measured |
-
-Point and batch reads return owned values. Batch reads preserve request order and nil slots for missing keys. Ordered scans consume borrowed values within their callback or transaction lifetime. Redis prefix enumeration has no ordering guarantee.
-
-Native group commit remains enabled. KVLite can group concurrent durable updates; Redis can group AOF writes from concurrent clients. For concurrent durable point writes, bbolt's maximum batch size equals the client count and its maximum admission delay is 100 microseconds. Single-client and no-commit-sync point writes use `Update`.
+- Each sample runs in a new process with a new database. No sample sees the heap or the files of another sample.
+- The engines of one case run one after the other. The first engine changes in each round, and the durability mode order changes too.
+- The amount of work is fixed. All engines receive the same calls in the same order.
+- The timer covers the database calls only. It does not include the load, the result checks, or the start of the process. Lifecycle cases measure open and close.
+- The driver loads the data in durable mode, and then opens the database again in the measured mode.
+- After each case, the driver compares the complete database with the expected content. A wrong result stops the run.
+- Read cases read all data one time before the timer starts, so they do not measure the first access to a page.
+- A recovery case kills the process. It does not test a power failure.
 
 ### Durability modes
 
-| Mode | KVLite | bbolt | LMDB | Redis |
+| Engine | `durable` | `no-commit-sync` |
+| --- | --- | --- |
+| `kvlite` | `SyncFull` | `SyncNone` |
+| `bbolt` | `NoSync=false`, `NoGrowSync=false` | `NoSync=true`, `NoGrowSync=true` |
+| `lmdb` | Default synchronized commits | `MDB_NOSYNC` and `MDB_WRITEMAP` |
+| `libmdbx` | `MDBX_SYNC_DURABLE` | `MDBX_UTTERLY_NOSYNC` and `MDBX_WRITEMAP` |
+| `pebble` | `pebble.Sync` | `pebble.NoSync` |
+| `badger` | `SyncWrites=true` | `SyncWrites=false` |
+| `sqlite` | WAL mode, `synchronous=FULL` | WAL mode, `synchronous=OFF` |
+| `rocksdb` | `WriteOptions::sync=true` | `WriteOptions::sync=false` |
+| `redb` | `Durability::Immediate` | `Durability::None` |
+| `fjall` | `PersistMode::SyncData` for each commit | `PersistMode::Buffer` |
+| `h2-mvstore` | `commit` and `sync` for each write | `commit` for each write |
+
+A durable write returns after the storage sync. A write in the `no-commit-sync` mode does not wait, and a power failure can lose it or damage the database.
+
+### Common settings
+
+[benchmarks/settings.json](benchmarks/settings.json) has the limits of every engine. Each driver applies them at each open, in place of the defaults of the engine.
+
+| Engine | `page_bytes`: 4 KiB | `cache_bytes`: 256 MiB | `log_bytes`: 8 MiB |
+| --- | --- | --- | --- |
+| `kvlite` | Page of the operating system | Kernel page cache | `CheckpointThresholdBytes` |
+| `bbolt`, `lmdb`, `libmdbx` | Page size | Kernel page cache | No log |
+| `sqlite` | `page_size` | `cache_size`, divided by the number of clients | `wal_autocheckpoint` |
+| `redb` | Always 4 KiB | Cache size | No log |
+| `h2-mvstore` | `pageSplitSize` | `cacheSize` | No log |
+| `pebble`, `badger`, `rocksdb`, `fjall` | Block size | Block cache size | Memory table size |
+
+- **Cache:** the largest loaded data set has 64 MiB, so all data fits in the cache of every engine. A test checks this. An engine that maps its file has no cache limit of its own.
+- **Log:** an engine with a log starts to move new data to its main structure after this amount.
+- **Compression:** off for every engine that has it.
+- **Checksums of data pages:** off where the engine permits it. pebble, badger, redb, fjall, and h2-mvstore always calculate them.
+- **Bloom filters:** about 10 bits for each key in every LSM engine.
+- **Processors:** all engines can use the same processors.
+- `kvlite` has no option for its page size. The page size is 4 KiB on most Linux machines and 16 KiB on a Mac with an Apple processor. `kvbench run` prints a warning if it is different.
+
+### Differences between the engines
+
+| Engine | Structure | Reads | Writes | Collection |
 | --- | --- | --- | --- | --- |
-| `durable` | `SyncFull` | `NoSync=false`, `NoGrowSync=false` | Default synchronized commits | AOF enabled, `appendfsync always` |
-| `no-commit-sync` | `SyncNone`, WAL enabled | `NoSync=true`, `NoGrowSync=true` | `NoSync\|WriteMap` | AOF enabled, `appendfsync no` |
+| `kvlite` | B+tree with a log | `Get`, `GetBatch` | `Put`, `Delete`, and their batch methods | Nested bucket |
+| `bbolt` | Copy-on-write B+tree | One read transaction | `Update`, or `Batch` for concurrent durable calls | Nested bucket |
+| `lmdb`, `libmdbx` | Copy-on-write B+tree | One read transaction for each thread, with a renew for each call | One write transaction, with a cursor for a batch | Flat named database |
+| `sqlite` | B-tree with a log | Prepared `SELECT`, one connection for each thread | Prepared `INSERT OR REPLACE` or `DELETE` | Table `WITHOUT ROWID` |
+| `redb` | Copy-on-write B+tree | One read transaction | One write transaction | Flat table |
+| `h2-mvstore` | Log-structured B-tree | `MVMap.get` | Map calls and one commit, with one writer lock | Map |
+| `pebble` | LSM tree with a log | `Get`, or one snapshot for a batch | `Set`, `Delete`, or one batch | Not supported |
+| `badger` | LSM tree with a value log | One read transaction | One write transaction | Not supported |
+| `rocksdb` | LSM tree with a log | `Get`, `MultiGet` | `Put`, `Delete`, or one batch | Column family |
+| `fjall` | LSM tree with a log | `get`, or one snapshot for a batch | `insert`, `remove`, or one atomic batch | Flat keyspace |
 
-Durable timings include the engine's acknowledgement and storage-sync boundary. No-commit-sync timings omit commit synchronization and do not provide the same crash guarantees. LMDB's mapped-write configuration is used only on disposable no-commit-sync fixtures. bbolt persists its freelist in both modes.
+- Each read returns a value that stays valid after the call. The Go engines return a new value. The C, C++, and Rust drivers copy borrowed values to a buffer that they use again. fjall returns a value with a reference count, and h2-mvstore returns its cached object. Scans use borrowed values.
+- KVLite groups concurrent durable writes. The bbolt batch size is the number of clients, and its longest delay is 100 microseconds.
+- A result includes the language of the engine: the garbage collector is a part of the times of the Go and Java engines. No engine runs through a binding to another language.
+- An engine with its own cache can keep data there and also in the kernel page cache, so compare the memory metrics too.
+- The LSM engines merge their files in background threads. This work can continue after the timer stops.
+- fjall and rocksdb create a collection first, and then write its entries in one batch. The other engines use one commit.
+- sqlite results include the SQL layer. Its table keeps the values in the B-tree of the key, and this is slow for large values.
+- sqlite and h2-mvstore permit one writer, so their drivers use a lock for concurrent writes.
+- h2-mvstore shows each change to other threads immediately, so a concurrent read can see a part of a batch.
+- pebble has no transactions. rocksdb uses an optimistic transaction, and only for the transaction cases.
+- badger stores a value of 1 KiB or more in its value log. Without this, the largest batches do not fit in one transaction.
+- The Java driver replays each plan on a copy of the data for at least one second before the measurement. Thus it measures compiled code. Its peak memory includes this work.
+- KVLite moves its log to the database file during close, so `lifecycle/close-after-writes` includes more work than a bbolt close.
+- The key limit is 511 bytes for LMDB and 2,022 bytes for libmdbx, so they do not run the case with 32 KiB keys.
+- A dash (`—`) in the results shows that an engine does not support a case. The report gives the reason. A driver never imitates a missing operation.
 
-There is no shared relaxed mode: KVLite's checkpoint-based `SyncNormal`, Redis's time-based `everysec`, and caller-controlled explicit sync have different acknowledgement and loss windows.
+## Results
 
-### Fixtures, checks, and limits
-
-- Engines receive the same keys, values, and deterministic operation schedule. Fixtures are loaded sequentially in durable mode before switching to the measured mode.
-- Core timers cover API calls and required acknowledgements. They exclude open, fixture load, final checks, and close. Lifecycle cases measure those operations separately.
-- Inserts use new keys; updates change existing values. Core cases verify stored counts and values. Scans consume their output through a checksum.
-- The adapters validate runtime settings, including LMDB flags/map size, bbolt synchronization/batching options, and Redis persistence and connection-pool settings.
-- KVLite uses the default `DataPageChecksums=false`; metadata, allocation-page, and WAL validation remain enabled.
-- LMDB reserves a 1 GiB map before measurement. Map capacity, logical file length, and allocated disk blocks are distinct measurements.
-- Collections retain their native models, identified in case names. LMDB named databases and Redis key prefixes do not implement nested buckets.
-- Read cases use warm operating-system caches. Closing and reopening an embedded database does not establish a cold-cache comparison.
-- Recovery cases kill the writer after an acknowledged durable write. They test process-crash recovery, not power loss. The volume-backed Docker runner also checks Redis restart behavior separately.
-- Space-recovery cases do not invoke bbolt compaction or Redis AOF rewrite. KVLite close includes its final checkpoint.
-
-## Results and metrics
-
-Results are written to `/tmp/kvlite-kvbench-results`, or `KVBENCH_RESULTS_DIR`. Keep the complete output when publishing or comparing a run:
-
-| Output | Contents |
+| File | Contents |
 | --- | --- |
-| `report.md` | Timing summary, matched engine comparisons, and profile summary when requested |
-| `report.json` | Structured results including individual samples |
-| `summary.csv`, `metrics.csv`, `comparisons.csv` | Timing statistics, additional metrics, and matched comparisons |
-| Raw benchmark output | Original measurements for each durability mode |
-| `environment.txt` | Runtime versions, Docker configuration, CPU affinity, and run settings |
-| Working-tree patch and `source-sha256.txt` | Source identity, including local changes |
-| `profiles/` | Profiles and traces when requested |
+| `report.md`, `report.json` | The report, for people and for programs |
+| `results.csv` | One table with every metric of every case, and one column for each engine. A dash shows a case that is not supported, and an empty value shows a metric that the engine does not have |
+| `summary.csv`, `metrics.csv`, `comparisons.csv` | Times, all metrics, and comparisons with the baseline |
+| `run.json`, `samples.jsonl` | Settings of the run, and the metrics of each sample |
+| `verdict.json`, `build.log` | Processor, commits, compiler versions, and the result of Verdict (`run-verdict.sh import` only) |
+| `profiles/` | Profiles, traces, and driver programs |
 
-The report compares engine medians within a run; it does not compare commits. It separates cases whose observed ranges overlap. Non-overlapping ranges are useful evidence of a gap, not proof that it will persist across environments. Cases without a matching peer have no comparison row.
+`kvbench report -results DIR` writes the report again from `run.json` and `samples.jsonl`. Add `-baseline ENGINE` to compare with another engine. It does not measure again. If a run stopped early, the report uses its complete rounds.
 
-Compare matching case names and units under the same scale, storage, CPU allocation, and environment. A commit ID alone is insufficient when the run includes working-tree changes; retain its patch and source hashes.
-
-### Reading the units
+A run never writes to a directory that has the results of another run.
 
 | Metric | Meaning |
 | --- | --- |
-| `ns/op` | Time per reported operation; this may be one call or a complete transaction, scan, or fixed pass |
-| `batches/op`, `ns/batch` | API calls in a fixed pass, and time per complete batch call |
-| `B/op`, `allocs/op` | Go bytes allocated and allocation count per reported operation, where collected |
-| `ack-keys/s`, `keys/s`, `reads/s`, `entries/s`, `operations/s` | Completed logical work per second for the named case |
-| `p50-ns`, `p95-ns`, `p99-ns`, `max-ns` | Recorded operation-latency percentiles and maximum |
-| `delete-ack-ns`, `post-ack-miss-*-ns` | Delete acknowledgement time and latency of the following read returning a miss |
-| `primary-B`, `log-B`, `persistent-B` | Logical database bytes, recovery-log bytes, and their sum |
-| `os-allocated-B` | Allocated filesystem blocks for embedded database/log files; unavailable for Redis through its client |
-| Storage metrics prefixed `loaded-`, `post-delete-`, `active-`, or `stable-` | Storage at the named stage; active precedes close/reopen and stable follows it |
-| Metrics containing `growth`, `reclaimed`, or `change` | Storage growth, reclaimed space, or signed size change at the named boundary |
-| `close-ns`, `reopen-ns` | Embedded database close/open time |
-| `wal-commits/op`, `wal-B/op` | KVLite WAL commits and bytes per measured operation; `/batch` variants use the API-call boundary |
-| `write-calls/op`, `storage-written-B/op` | Linux process write calls and storage-write bytes; `/batch` variants use the API-call boundary |
-| `wal-written-B`, `checkpoints`, page counters | Additional KVLite work and allocation statistics |
-| `dataset-memory-B` | Redis dataset memory |
-| `checksum` | Consumed scan-output checksum |
+| `ns/op` | Time of one database call. In a lifecycle case, the time of one complete pass |
+| `keys/s` | Keys that the calls read, write, or delete in one second |
+| `p50-ns`, `p95-ns`, `p99-ns`, `max-ns` | Time of single calls in the latency cases. A prefix such as `get-` selects one type of call |
+| `close-ns`, `reopen-ns` | Time of an additional timer |
+| `process-peak-memory-B` | Largest resident memory of the driver process, on Linux only. It includes the load, the plan, the language runtime, and the resident pages of mapped files |
+| `go-alloc-B/op`, `go-allocs/op` | Go memory allocation. Go engines only |
+| `write-calls/op`, `storage-written-B/op` | Linux write counters of the process. They do not include all writes through a memory map |
+| `wal-B/op`, `wal-commits/op`, `checkpoints/op` | KVLite counters |
+| `primary-B`, `log-B`, `persistent-B`, `os-allocated-B` | Database size, log size, their sum, and allocated disk space |
 
-For `BenchmarkGetBatch`, `BenchmarkPutBatch`, and `BenchmarkSync`, **one Go benchmark operation is a fixed pass containing several API calls**. `ns/op`, `B/op`, and `allocs/op` describe that pass; use `ns/batch` for per-call timing. Other groups retain their own operation boundaries.
+A size has a prefix for its moment: `loaded-`, `peak-`, `final-`, or `after-<label>-`.
 
-Latency cases call `time.Now` around each operation. Use them for latency distributions and the acknowledged-operations group for throughput. Payload throughput counts the configured logical payload, not physical disk I/O. Batch-read miss cases count requested bytes even when no value is returned.
+The report compares the median times. Two engines have a clear difference only when their ranges do not overlap. A clear difference on one machine is not a proof for other machines. Compare two runs only when the scale, storage, processors, and machine are the same.
 
-Go allocation figures exclude Redis server allocations and LMDB's native C allocations, so they are not whole-engine memory comparisons. Linux `/proc/self/io` counters cover the embedded process, exclude Redis server writes, and do not directly attribute all mapped writeback to the timed calls. Storage-write bytes are zero on tmpfs. The suite does not report a combined client/server CPU or peak-memory comparison.
+Profiles come from separate runs after the measurement. Only the Go driver can record them now. They include the result checks and the profiler cost, so do not use them as times.
 
-## Profiling
+## Add a benchmark, an engine, or a language
 
-Profiling runs **after** the normal, unprofiled measurements. Select engines to profile independently of the engines being compared:
+- **Benchmark:** add a case to a file in `benchmarks/`. No driver changes.
+- **Engine:** add it to the driver of its language and to `driver.json`. A C or C++ engine is a table of functions ([engine.h](drivers/c/src/engine.h)), a Rust engine is a trait ([engine.rs](drivers/rust/src/engine.rs)), and a Java engine is an interface ([Engine.java](drivers/java/src/Engine.java)).
+- **Language:** add `drivers/<language>/` with a `driver.json` file and a program that follows the [driver protocol](docs/driver-protocol.md). `kvbench check` tests it.
 
-```sh
-./run-docker.sh light --workloads=focused --engines=kvlite,bbolt,lmdb,redis \
-  --profile-engines=kvlite,lmdb
-```
+## Development
 
-Use `--profile` to profile every selected engine, or combine profiling with `--case` to inspect one case. `--profile` and `--profile-engines` are alternatives. Profiling the full large matrix adds substantial runtime and output.
-
-Each selected case runs five times, or three times at light scale, with CPU/allocation profiles and an execution trace. Set `KVBENCH_PROFILE_REPEATS` to a higher value when a short case needs more CPU samples. The report normalizes sampled CPU time and allocation bytes by the repeat count. It suppresses CPU rankings below 200 ms of total sampled CPU time and marks rankings below 1 second as limited.
-
-Profiles include fixture setup, final checks, and profiling overhead; use unprofiled timings to assess speed. Redis profiles cover the Go client, and LMDB CPU attribution inside native C code may be incomplete. Raw profiles and full function lists are saved under `profiles/`.
-
-Trace wait views (`net`, `sync`, `syscall`, `sched`) are skipped above the configured trace-size limit to bound conversion memory. The case then contains `wait-views-skipped.txt`.
-
-## Development & CI
-
-Run the contract, schedule, and report generator tests locally:
+The tool and each driver are separate programs:
 
 ```sh
-go vet ./...
-go test -race -count=1 ./...
+go vet ./... && go test ./...
+(cd drivers/go && go vet ./... && go test ./...)
+(cd drivers/rust && cargo fmt --check && cargo clippy -- -D warnings)
+KVBENCH_CFLAGS=-fsanitize=address,undefined go run ./cmd/kvbench check -engines lmdb,libmdbx,sqlite
+go run ./cmd/kvbench check
 ```
-
-The [CI workflow](.github/workflows/ci.yml) checks out `kvbench` alongside sibling `Issaminu/kvlite` and runs `go vet ./...` and `go test -race ./...` on every push and pull request.
-
-## Related repositories
-
-- [KVLite](https://github.com/Issaminu/kvlite) — embedded B+ tree key/value database for Go
-- [Blackout](https://github.com/Issaminu/blackout) — deterministic simulation testing framework for Go KV engines
 
 ## License
 

@@ -1,0 +1,67 @@
+{
+  "group": "batch-read",
+  "description": "Several keys per call: batch sizes, request orders, repeats, and misses.",
+  "workload": "reads",
+  "modes": ["durable"],
+  "select": {
+    "focused": [],
+    "light": ["value=128/keys=32/order=random/hits=100", "transaction/keys=100"],
+    "medium": [
+      "value=128/keys=32/order=sequential/hits=100", "value=128/keys=32/order=shuffled/hits=100",
+      "value=128/keys=32/order=random/hits=100", "value=128/keys=32/order=repeat/hits=100",
+      "value=128/keys=256/order=sequential/hits=100", "value=128/keys=256/order=shuffled/hits=100",
+      "value=128/keys=256/order=random/hits=100", "value=128/keys=256/order=repeat/hits=100",
+      "value=128/keys=32/order=random/hits=50", "value=128/keys=256/order=random/hits=50",
+      "value=128/keys=256/order=sequential/hits=0", "value=128/keys=256/order=random/hits=0",
+      "value=65536/keys=32/order=sequential/hits=100", "value=65536/keys=32/order=random/hits=100",
+      "transaction/keys=1", "transaction/keys=100", "transaction/keys=1000"
+    ]
+  },
+  "cases": [
+    {
+      "name": "value=128/keys=${batch}/order=${order}/hits=100",
+      "matrix": {"batch": [32, 256], "order": ["sequential", "shuffled", "random", "repeat"]},
+      "load": {"records": "${batch_records}", "value": 128},
+      "steps": [
+        {"op": "get-batch", "order": "${order}", "keys": "${batch_reads}", "batch": "${batch}"},
+        {"op": "get-batch", "order": "${order}", "keys": "${batch_reads}", "batch": "${batch}", "time": "main"}
+      ]
+    },
+    {
+      "name": "value=128/keys=${batch}/order=random/hits=50",
+      "matrix": {"batch": [32, 256]},
+      "load": {"records": "${batch_records}", "value": 128},
+      "steps": [
+        {"op": "get-batch", "order": "random", "keys": "${batch_reads}", "batch": "${batch}", "miss_percent": 50, "miss": "between"},
+        {"op": "get-batch", "order": "random", "keys": "${batch_reads}", "batch": "${batch}", "miss_percent": 50, "miss": "between", "time": "main"}
+      ]
+    },
+    {
+      "name": "value=128/keys=256/order=${order}/hits=0",
+      "matrix": {"order": ["sequential", "random"]},
+      "load": {"records": "${batch_records}", "value": 128},
+      "steps": [
+        {"op": "get-batch", "order": "${order}", "keys": "${batch_reads}", "batch": 256, "miss_percent": 100, "miss": "between"},
+        {"op": "get-batch", "order": "${order}", "keys": "${batch_reads}", "batch": 256, "miss_percent": 100, "miss": "between", "time": "main"}
+      ]
+    },
+    {
+      "name": "value=65536/keys=32/order=${order}/hits=100",
+      "matrix": {"order": ["sequential", "random"]},
+      "load": {"records": "${large_records}", "value": 65536},
+      "steps": [
+        {"op": "get-batch", "order": "${order}", "keys": "${large_batch_reads}", "batch": 32},
+        {"op": "get-batch", "order": "${order}", "keys": "${large_batch_reads}", "batch": 32, "time": "main"}
+      ]
+    },
+    {
+      "name": "transaction/keys=${batch}",
+      "matrix": {"batch": [1, 10, 100, 1000]},
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "scan-range", "range_percent": 100, "calls": 1},
+        {"op": "get-batch", "order": "random", "keys": "${reads}", "batch": "${batch}", "time": "main"}
+      ]
+    }
+  ]
+}

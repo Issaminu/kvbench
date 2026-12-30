@@ -1,0 +1,106 @@
+{
+  "group": "point-write",
+  "description": "One key per call: updates, inserts, and values that grow or shrink.",
+  "workload": "writes",
+  "select": {
+    "focused": ["update/random/value=128/clients=1", "insert/random/value=128/clients=1"],
+    "light": ["update/random/value=128/clients=1", "insert/random/value=128/clients=1", "update/random/value=65536/clients=1"],
+    "medium": [
+      "update/random/value=128/clients=1",
+      "update/random/value=128/clients=8",
+      "update/random/grow=32-1024/clients=1",
+      "insert/random/value=128/clients=1",
+      "insert/random/value=128/clients=8",
+      "update/random/value=65536/clients=1",
+      "insert/random/value=65536/clients=1",
+      "update/random/grow=128-65536/clients=1",
+      "update/random/shrink=65536-128/clients=1"
+    ]
+  },
+  "cases": [
+    {
+      "name": "update/random/value=${value}/clients=1",
+      "matrix": {"value": [32, 128, 1024, 3072]},
+      "load": {"records": "${records}", "value": "${value}"},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "put", "order": "random", "calls": "${writes}", "value": "${value}", "time": "main"}
+      ]
+    },
+    {
+      "name": "update/random/value=128/clients=${clients}",
+      "matrix": {"clients": [8, 32]},
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "put", "order": "random", "calls": "${concurrent_writes}", "value": 128, "clients": "${clients}", "time": "main"}
+      ]
+    },
+    {
+      "name": "insert/${order}/value=128/clients=1",
+      "matrix": {"order": ["sequential", "random"]},
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "put", "space": 2, "order": "${order}", "calls": "${writes}", "value": 128, "time": "main"}
+      ]
+    },
+    {
+      "name": "insert/random/value=128/clients=${clients}",
+      "matrix": {"clients": [8, 32]},
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "put", "space": 2, "order": "random", "calls": "${concurrent_writes}", "value": 128, "clients": "${clients}", "time": "main"}
+      ]
+    },
+    {
+      "name": "update/random/grow=32-1024/clients=1",
+      "load": {"records": "${records}", "value": 32},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "put", "order": "random", "calls": "${writes}", "value": 1024, "time": "main"}
+      ]
+    },
+    {
+      "name": "update/random/shrink=1024-32/clients=1",
+      "load": {"records": "${records}", "value": 1024},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "put", "order": "random", "calls": "${writes}", "value": 32, "time": "main"}
+      ]
+    },
+    {
+      "name": "update/random/value=65536/clients=1",
+      "load": {"records": "${large_records}", "value": 65536},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "put", "order": "random", "calls": "${large_writes}", "value": 65536, "time": "main"}
+      ]
+    },
+    {
+      "name": "insert/random/value=65536/clients=1",
+      "load": {"records": "${large_records}", "value": 65536},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "put", "space": 2, "records": "${large_writes}", "order": "random", "calls": "${large_writes}", "value": 65536, "time": "main"}
+      ]
+    },
+    {
+      "name": "update/random/grow=128-65536/clients=1",
+      "load": {"records": "${large_writes}", "value": 128},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "put", "order": "random", "calls": "${large_writes}", "value": 65536, "time": "main"}
+      ]
+    },
+    {
+      "name": "update/random/shrink=65536-128/clients=1",
+      "load": {"records": "${large_writes}", "value": 65536},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "put", "order": "random", "calls": "${large_writes}", "value": 128, "time": "main"}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "records":           {"test": 1000, "light": 1000,    "medium": 3000,     "large": 10000},
+  "half_records":      {"test": 500,  "light": 500,     "medium": 1500,     "large": 5000},
+  "reads":             {"test": 1000, "light": 100000,  "medium": 100000,   "large": 100000},
+  "writes":            {"test": 32,   "light": 1000,    "medium": 1000,     "large": 1000},
+  "concurrent_writes": {"test": 64,   "light": 320,     "medium": 640,      "large": 3200},
+  "mixed_operations":  {"test": 200,  "light": 1000,    "medium": 2000,     "large": 10000},
+  "point_deletes":     {"test": 64,   "light": 1000,    "medium": 3000,     "large": 10000},
+
+  "large_records":      {"test": 32, "light": 32,  "medium": 128,  "large": 512},
+  "half_large_records": {"test": 16, "light": 16,  "medium": 64,   "large": 256},
+  "large_reads":        {"test": 50, "light": 200, "medium": 1000, "large": 5000},
+  "large_writes":       {"test": 40, "light": 100, "medium": 200,  "large": 1000},
+  "huge_records":       {"test": 4,  "light": 4,   "medium": 16,   "large": 64},
+  "huge_reads":         {"test": 10, "light": 50,  "medium": 200,  "large": 1000},
+
+  "batch_records":     {"test": 512,  "light": 512,  "medium": 2048,  "large": 8192},
+  "batch_reads":       {"test": 1024, "light": 4096, "medium": 32768, "large": 131072},
+  "large_batch_reads": {"test": 64,   "light": 128,  "medium": 512,   "large": 2048},
+
+  "scan_records": {"test": 1000,  "light": 1000,    "medium": 10000,    "large": 10000},
+  "scan_entries": {"test": 10000, "light": 1000000, "medium": 10000000, "large": 10000000},
+  "seek_entries": {"test": 1000,  "light": 100000,  "medium": 1000000,  "large": 1000000},
+  "empty_scans":  {"test": 100,   "light": 10000,   "medium": 1000000,  "large": 1000000},
+
+  "latency_reads":   {"test": 1000, "light": 10000, "medium": 100000, "large": 1000000},
+  "latency_updates": {"test": 64,   "light": 1000,  "medium": 1000,   "large": 10000},
+  "latency_mixed":   {"test": 200,  "light": 1000,  "medium": 10000,  "large": 100000},
+
+  "keys_per_bucket":     {"test": 10,  "light": 10,  "medium": 30,  "large": 100},
+  "writes_before_close": {"test": 100, "light": 100, "medium": 300, "large": 1000}
+}

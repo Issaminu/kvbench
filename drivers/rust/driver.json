@@ -1,0 +1,5 @@
+{
+  "name": "rust",
+  "build": ["sh", "build.sh", "{output}"],
+  "engines": ["redb", "fjall"]
+}

@@ -1,0 +1,20 @@
+[package]
+name = "kvbench-driver"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+license = "MIT"
+description = "The KVBench driver for engines with a Rust API"
+
+[dependencies]
+# Without the default features, fjall does not compress data. No other engine compresses data.
+fjall = { version = "=3.1.13", default-features = false }
+libc = "0.2"
+redb = "=5.0.1"
+
+[profile.release]
+# Function names for a profiler.
+debug = "line-tables-only"
+# A panic in one client must stop the process, because the other threads wait for that client.
+panic = "abort"

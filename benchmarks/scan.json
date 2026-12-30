@@ -1,0 +1,75 @@
+{
+  "group": "scan",
+  "description": "Prefix scans, bounded and complete ordered scans, and short scans from a random key.",
+  "workload": "reads",
+  "modes": ["durable"],
+  "select": {
+    "focused": [],
+    "light": ["prefix/selectivity=100", "seek-and-read=10", "range/selectivity=10", "range/selectivity=100"],
+    "medium": [
+      "prefix/selectivity=0", "prefix/selectivity=1", "prefix/selectivity=10", "prefix/selectivity=100",
+      "seek-and-read=1", "seek-and-read=100", "seek-and-read=1000",
+      "range/selectivity=0", "range/selectivity=1", "range/selectivity=10", "range/selectivity=100",
+      "reverse/selectivity=100"
+    ]
+  },
+  "cases": [
+    {
+      "name": "prefix/selectivity=0",
+      "keys": {"format": "text"},
+      "load": {"records": "${scan_records}", "value": 128},
+      "steps": [
+        {"op": "scan-range", "range_percent": 100, "calls": 1},
+        {"op": "scan-prefix", "prefix": "none/", "calls": "${empty_scans}", "time": "main"}
+      ]
+    },
+    {
+      "name": "prefix/selectivity=${percent}",
+      "matrix": {"percent": [1, 10, 100]},
+      "keys": {"format": "text"},
+      "load": {"records": "${scan_records}", "value": 128},
+      "steps": [
+        {"op": "scan-range", "range_percent": 100, "calls": 1},
+        {"op": "scan-prefix", "range_percent": "${percent}", "keys": "${scan_entries}", "time": "main"}
+      ]
+    },
+    {
+      "name": "seek-and-read=${limit}",
+      "matrix": {"limit": [1, 10, 100, 1000]},
+      "keys": {"format": "text"},
+      "load": {"records": "${scan_records}", "value": 128},
+      "steps": [
+        {"op": "scan-range", "range_percent": 100, "calls": 1},
+        {"op": "scan-range", "order": "uniform", "limit": "${limit}", "keys": "${seek_entries}", "time": "main"}
+      ]
+    },
+    {
+      "name": "range/selectivity=0",
+      "keys": {"format": "text"},
+      "load": {"records": "${scan_records}", "value": 128},
+      "steps": [
+        {"op": "scan-range", "range_percent": 100, "calls": 1},
+        {"op": "scan-range", "range_percent": 0, "calls": "${empty_scans}", "time": "main"}
+      ]
+    },
+    {
+      "name": "range/selectivity=${percent}",
+      "matrix": {"percent": [1, 10, 100]},
+      "keys": {"format": "text"},
+      "load": {"records": "${scan_records}", "value": 128},
+      "steps": [
+        {"op": "scan-range", "range_percent": 100, "calls": 1},
+        {"op": "scan-range", "range_percent": "${percent}", "keys": "${scan_entries}", "time": "main"}
+      ]
+    },
+    {
+      "name": "reverse/selectivity=100",
+      "keys": {"format": "text"},
+      "load": {"records": "${scan_records}", "value": 128},
+      "steps": [
+        {"op": "scan-range", "range_percent": 100, "calls": 1},
+        {"op": "scan-range", "range_percent": 100, "reverse": true, "keys": "${scan_entries}", "time": "main"}
+      ]
+    }
+  ]
+}

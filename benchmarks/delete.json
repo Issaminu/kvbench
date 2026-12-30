@@ -1,0 +1,157 @@
+{
+  "group": "delete",
+  "description": "Key and bucket deletion, reads after a delete, space reuse, and reopen.",
+  "workload": "deletes",
+  "select": {
+    "focused": ["existing/random/clients=1"],
+    "light": [
+      "existing/random/clients=1", "existing/random/clients=8", "missing/random/clients=1",
+      "existing/sequential/clients=1/keys=100", "existing/random/value=65536/clients=1",
+      "buckets", "read-after-delete", "space-reuse", "space-reuse-ten-cycles", "tail-reclamation", "reopen-after-delete"
+    ],
+    "medium": [
+      "existing/random/clients=1", "existing/random/clients=8", "missing/random/clients=1",
+      "existing/sequential/clients=1/keys=100", "existing/random/value=65536/clients=1",
+      "buckets", "read-after-delete", "space-reuse", "space-reuse-ten-cycles", "tail-reclamation", "reopen-after-delete"
+    ]
+  },
+  "cases": [
+    {
+      "name": "existing/random/clients=${clients}",
+      "matrix": {"clients": [1, 8]},
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "delete", "order": "random", "calls": "${point_deletes}", "clients": "${clients}", "time": "main"}
+      ]
+    },
+    {
+      "name": "existing/sequential/clients=1",
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "delete", "order": "sequential", "calls": "${point_deletes}", "time": "main"}
+      ]
+    },
+    {
+      "name": "missing/random/clients=1",
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "delete", "space": 2, "order": "random", "calls": "${point_deletes}", "time": "main"}
+      ]
+    },
+    {
+      "name": "existing/${order}/clients=1/keys=${batch}",
+      "matrix": {"order": ["sequential", "random"], "batch": [100, 1000]},
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "delete-batch", "order": "${order}", "keys": "${records}", "batch": "${batch}", "time": "main"}
+      ]
+    },
+    {
+      "name": "existing/random/value=65536/clients=1",
+      "load": {"records": "${large_records}", "value": 65536},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "delete", "order": "random", "calls": "${half_large_records}", "time": "main"}
+      ]
+    },
+    {
+      "name": "existing/${order}/value=65536/clients=1/keys=32",
+      "matrix": {"order": ["sequential", "random"]},
+      "load": {"records": "${large_records}", "value": 65536},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "delete-batch", "order": "${order}", "keys": "${large_records}", "batch": 32, "time": "main"}
+      ]
+    },
+    {
+      "name": "buckets",
+      "steps": [
+        {"op": "open", "mode": "durable"},
+        {"op": "bucket-create", "collections": 100, "batch": "${keys_per_bucket}", "value": 128},
+        {"op": "close"},
+        {"op": "open"},
+        {"op": "warm-up", "value": 128},
+        {"op": "bucket-delete", "collections": 100, "time": "main"}
+      ]
+    },
+    {
+      "name": "read-after-delete",
+      "description": "Each read follows its delete. It must not find the key.",
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "delete", "order": "random", "calls": "${point_deletes}", "then": "get", "latency": true, "time": "main"}
+      ]
+    },
+    {
+      "name": "space-reuse",
+      "description": "New keys must use the space of the deleted keys. Compare after-insert-primary-B with loaded-primary-B.",
+      "load": {"records": "${records}", "value": 512},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "delete-batch", "order": "random", "keys": "${half_records}", "batch": 100, "time": "main", "label": "delete"},
+        {"op": "put-batch", "space": 2, "order": "random", "keys": "${half_records}", "batch": 100, "value": 512, "time": "main", "label": "insert"},
+        {"op": "close"},
+        {"op": "open"},
+        {"op": "snapshot"}
+      ]
+    },
+    {
+      "name": "space-reuse-ten-cycles",
+      "description": "The file must stop growing when the amount of data stays the same.",
+      "load": {"records": "${records}", "value": 512},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "delete-batch", "space": 1, "order": "random", "keys": "${half_records}", "batch": 100, "time": "main"},
+        {"op": "put-batch", "space": 2, "order": "random", "keys": "${half_records}", "batch": 100, "value": 512, "time": "main"},
+        {"op": "delete-batch", "space": 1, "order": "random", "skip": "${half_records}", "keys": "${half_records}", "batch": 100, "time": "main"},
+        {"op": "put-batch", "space": 3, "order": "random", "keys": "${half_records}", "batch": 100, "value": 512, "time": "main"},
+        {"op": "delete-batch", "space": 2, "order": "random", "keys": "${half_records}", "batch": 100, "time": "main"},
+        {"op": "put-batch", "space": 4, "order": "random", "keys": "${half_records}", "batch": 100, "value": 512, "time": "main"},
+        {"op": "delete-batch", "space": 3, "order": "random", "keys": "${half_records}", "batch": 100, "time": "main"},
+        {"op": "put-batch", "space": 5, "order": "random", "keys": "${half_records}", "batch": 100, "value": 512, "time": "main"},
+        {"op": "delete-batch", "space": 4, "order": "random", "keys": "${half_records}", "batch": 100, "time": "main"},
+        {"op": "put-batch", "space": 6, "order": "random", "keys": "${half_records}", "batch": 100, "value": 512, "time": "main"},
+        {"op": "delete-batch", "space": 5, "order": "random", "keys": "${half_records}", "batch": 100, "time": "main"},
+        {"op": "put-batch", "space": 7, "order": "random", "keys": "${half_records}", "batch": 100, "value": 512, "time": "main"},
+        {"op": "delete-batch", "space": 6, "order": "random", "keys": "${half_records}", "batch": 100, "time": "main"},
+        {"op": "put-batch", "space": 8, "order": "random", "keys": "${half_records}", "batch": 100, "value": 512, "time": "main"},
+        {"op": "delete-batch", "space": 7, "order": "random", "keys": "${half_records}", "batch": 100, "time": "main"},
+        {"op": "put-batch", "space": 9, "order": "random", "keys": "${half_records}", "batch": 100, "value": 512, "time": "main"},
+        {"op": "delete-batch", "space": 8, "order": "random", "keys": "${half_records}", "batch": 100, "time": "main"},
+        {"op": "put-batch", "space": 10, "order": "random", "keys": "${half_records}", "batch": 100, "value": 512, "time": "main"},
+        {"op": "delete-batch", "space": 9, "order": "random", "keys": "${half_records}", "batch": 100, "time": "main"},
+        {"op": "put-batch", "space": 11, "order": "random", "keys": "${half_records}", "batch": 100, "value": 512, "time": "main"},
+        {"op": "close"},
+        {"op": "open"},
+        {"op": "snapshot"}
+      ]
+    },
+    {
+      "name": "tail-reclamation",
+      "description": "The deleted keys are at the end of the key order, so an engine can make its file smaller.",
+      "load": {"records": "${records}", "value": 512},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "delete-batch", "order": "sequential", "skip": "${half_records}", "keys": "${half_records}", "batch": 100, "time": "main", "label": "delete"},
+        {"op": "close", "time": "close"},
+        {"op": "open", "time": "reopen"},
+        {"op": "snapshot"}
+      ]
+    },
+    {
+      "name": "reopen-after-delete",
+      "description": "A database with many free pages must open quickly.",
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "delete-batch", "order": "alternating", "keys": "${half_records}", "batch": "${half_records}"},
+        {"op": "close"},
+        {"op": "open", "time": "main"}
+      ]
+    }
+  ]
+}

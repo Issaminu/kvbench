@@ -1,0 +1,90 @@
+{
+  "group": "point-read",
+  "description": "One key per call: value sizes, key sizes, hit ratios, and client counts.",
+  "workload": "reads",
+  "modes": ["durable"],
+  "select": {
+    "focused": ["random/value=128/clients=1"],
+    "light": ["random/value=128/clients=1", "random/value=65536/clients=1"],
+    "medium": [
+      "random/value=128/clients=1",
+      "random/value=3072/clients=1",
+      "random/value=128/clients=8",
+      "random/value=65536/clients=1",
+      "random/value=1048576/clients=1",
+      "random/key=32768/value=128/clients=1",
+      "sequential/value=128/clients=1",
+      "random/hits=0/misses=between/value=128/clients=1"
+    ]
+  },
+  "cases": [
+    {
+      "name": "random/value=${value}/clients=1",
+      "matrix": {"value": [32, 128, 1024, 3072]},
+      "load": {"records": "${records}", "value": "${value}"},
+      "steps": [
+        {"op": "scan-range", "range_percent": 100, "calls": 1},
+        {"op": "get", "order": "random", "calls": "${reads}", "time": "main"}
+      ]
+    },
+    {
+      "name": "random/value=128/clients=${clients}",
+      "matrix": {"clients": [8, 32]},
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "scan-range", "range_percent": 100, "calls": 1},
+        {"op": "get", "order": "random", "calls": "${reads}", "clients": "${clients}", "time": "main"}
+      ]
+    },
+    {
+      "name": "sequential/value=128/clients=1",
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "scan-range", "range_percent": 100, "calls": 1},
+        {"op": "get", "order": "sequential", "calls": "${reads}", "time": "main"}
+      ]
+    },
+    {
+      "name": "random/hits=50/value=128/clients=1",
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "scan-range", "range_percent": 100, "calls": 1},
+        {"op": "get", "order": "random", "calls": "${reads}", "miss_percent": 50, "miss": "any", "time": "main"}
+      ]
+    },
+    {
+      "name": "random/hits=0/misses=${position}/value=128/clients=1",
+      "matrix": {"position": ["below", "between", "above"]},
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "scan-range", "range_percent": 100, "calls": 1},
+        {"op": "get", "order": "random", "calls": "${reads}", "miss_percent": 100, "miss": "${position}", "time": "main"}
+      ]
+    },
+    {
+      "name": "random/value=65536/clients=1",
+      "load": {"records": "${large_records}", "value": 65536},
+      "steps": [
+        {"op": "scan-range", "range_percent": 100, "calls": 1},
+        {"op": "get", "order": "random", "calls": "${large_reads}", "time": "main"}
+      ]
+    },
+    {
+      "name": "random/value=1048576/clients=1",
+      "load": {"records": "${huge_records}", "value": 1048576},
+      "steps": [
+        {"op": "scan-range", "range_percent": 100, "calls": 1},
+        {"op": "get", "order": "random", "calls": "${huge_reads}", "time": "main"}
+      ]
+    },
+    {
+      "name": "random/key=32768/value=128/clients=1",
+      "keys": {"format": "binary", "size": 32768},
+      "load": {"records": "${large_records}", "value": 128},
+      "steps": [
+        {"op": "scan-range", "range_percent": 100, "calls": 1},
+        {"op": "get", "order": "random", "calls": "${large_reads}", "time": "main"}
+      ]
+    }
+  ]
+}

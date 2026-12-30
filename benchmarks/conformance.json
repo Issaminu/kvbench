@@ -1,0 +1,59 @@
+{
+  "group": "conformance",
+  "description": "Correctness only. These cases run in `kvbench check` and never in a benchmark.",
+  "workload": "conformance",
+  "select": {"focused": [], "light": [], "medium": [], "large": []},
+  "cases": [
+    {
+      "name": "empty-values",
+      "load": {"records": 10, "value": 0},
+      "steps": [
+        {"op": "get", "calls": 10},
+        {"op": "get-batch", "keys": 10, "batch": 5, "miss_percent": 50, "miss": "between"},
+        {"op": "put", "order": "random", "calls": 5, "value": 10},
+        {"op": "scan-range", "range_percent": 100, "calls": 1}
+      ]
+    },
+    {
+      "name": "empty-database",
+      "steps": [
+        {"op": "open"},
+        {"op": "get", "records": 10, "calls": 10},
+        {"op": "delete", "records": 10, "calls": 10},
+        {"op": "scan-range", "range_percent": 100, "calls": 1}
+      ]
+    },
+    {
+      "name": "repeated-delete",
+      "load": {"records": 100, "value": 20},
+      "steps": [
+        {"op": "delete-batch", "order": "random", "keys": 50, "batch": 10},
+        {"op": "delete", "order": "random", "calls": 60},
+        {"op": "get", "calls": 100},
+        {"op": "put-batch", "keys": 100, "batch": 7, "value": 20}
+      ]
+    },
+    {
+      "name": "transaction-with-missing-keys",
+      "load": {"records": 100, "value": 20},
+      "steps": [{"op": "transaction", "order": "random", "calls": 5, "reads": 6, "writes": 2, "value": 20, "space": 2, "records": 100}]
+    },
+    {
+      "name": "reverse-scan-with-start-and-limit",
+      "load": {"records": 100, "value": 20},
+      "steps": [{"op": "scan-range", "order": "random", "limit": 5, "reverse": true, "calls": 20}]
+    },
+    {
+      "name": "acknowledged-${op}-survives-process-kill",
+      "matrix": {"op": ["put", "delete"]},
+      "modes": ["durable"],
+      "load": {"records": 100, "value": 128},
+      "steps": [
+        {"op": "${op}", "order": "random", "calls": 20, "value": 128},
+        {"op": "crash"},
+        {"op": "open"},
+        {"op": "get", "calls": 100}
+      ]
+    }
+  ]
+}

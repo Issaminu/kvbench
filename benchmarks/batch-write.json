@@ -1,0 +1,109 @@
+{
+  "group": "batch-write",
+  "description": "Several keys per call: updates, inserts, repeated keys, changing sizes, and an explicit sync after each batch.",
+  "workload": "writes",
+  "select": {
+    "focused": ["update/random/value=128/clients=1/keys=100"],
+    "light": ["update/random/value=128/clients=1/keys=100", "replace/value=128/keys=32/order=random", "write-and-sync/value=128/keys=32"],
+    "medium": [
+      "update/random/value=128/clients=1/keys=100", "insert/random/value=128/clients=1/keys=100",
+      "update/random/value=128/clients=8/keys=100",
+      "replace/value=128/keys=32/order=sequential", "replace/value=128/keys=32/order=random",
+      "replace/value=128/keys=256/order=sequential", "replace/value=128/keys=256/order=random",
+      "replace/value=65536/keys=32/order=sequential", "replace/value=65536/keys=32/order=random",
+      "fragmented-insert/value=65536/keys=32/order=random",
+      "write-and-sync/value=128/keys=32", "write-and-sync/value=128/keys=256"
+    ]
+  },
+  "cases": [
+    {
+      "name": "update/${order}/value=128/clients=1/keys=${batch}",
+      "matrix": {"order": ["sequential", "random"], "batch": [10, 100, 1000]},
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "put-batch", "order": "${order}", "keys": "${records}", "batch": "${batch}", "value": 128, "time": "main"}
+      ]
+    },
+    {
+      "name": "insert/${order}/value=128/clients=1/keys=${batch}",
+      "matrix": {"order": ["sequential", "random"], "batch": [10, 100, 1000]},
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "put-batch", "space": 2, "order": "${order}", "keys": "${records}", "batch": "${batch}", "value": 128, "time": "main"}
+      ]
+    },
+    {
+      "name": "update/random/value=128/clients=${clients}/keys=100",
+      "matrix": {"clients": [8, 32]},
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "put-batch", "order": "random", "keys": "${records}", "batch": 100, "value": 128, "clients": "${clients}", "time": "main"}
+      ]
+    },
+    {
+      "name": "insert/random/value=128/clients=${clients}/keys=100",
+      "matrix": {"clients": [8, 32]},
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "put-batch", "space": 2, "order": "random", "keys": "${records}", "batch": 100, "value": 128, "clients": "${clients}", "time": "main"}
+      ]
+    },
+    {
+      "name": "update/random/grow=32-1024/clients=1/keys=100",
+      "load": {"records": "${records}", "value": 32},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "put-batch", "order": "random", "keys": "${records}", "batch": 100, "value": 1024, "time": "main"}
+      ]
+    },
+    {
+      "name": "update/random/shrink=1024-32/clients=1/keys=100",
+      "load": {"records": "${records}", "value": 1024},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "put-batch", "order": "random", "keys": "${records}", "batch": 100, "value": 32, "time": "main"}
+      ]
+    },
+    {
+      "name": "replace/value=128/keys=${batch}/order=${order}",
+      "matrix": {"batch": [32, 256], "order": ["sequential", "random", "repeat"]},
+      "load": {"records": "${batch_records}", "value": 128},
+      "steps": [
+        {"op": "put-batch", "keys": "${batch_records}", "batch": "${batch}", "value": 128},
+        {"op": "put-batch", "order": "${order}", "keys": "${batch_records}", "batch": "${batch}", "value": 128, "time": "main"}
+      ]
+    },
+    {
+      "name": "replace/value=65536/keys=32/order=${order}",
+      "matrix": {"order": ["sequential", "random"]},
+      "load": {"records": "${large_records}", "value": 65536},
+      "steps": [
+        {"op": "put-batch", "keys": "${large_records}", "batch": 32, "value": 65536},
+        {"op": "put-batch", "order": "${order}", "keys": "${large_records}", "batch": 32, "value": 65536, "time": "main"}
+      ]
+    },
+    {
+      "name": "fragmented-insert/value=65536/keys=32/order=random",
+      "load": {"records": "${large_records}", "value": 65536},
+      "steps": [
+        {"op": "put-batch", "keys": "${large_records}", "batch": 32, "value": 65536},
+        {"op": "delete-batch", "order": "alternating", "keys": "${half_large_records}", "batch": "${half_large_records}"},
+        {"op": "put-batch", "space": 2, "order": "random", "keys": "${large_records}", "batch": 32, "value": 65536, "time": "main"}
+      ]
+    },
+    {
+      "name": "write-and-sync/value=128/keys=${batch}",
+      "matrix": {"batch": [32, 256]},
+      "modes": ["no-commit-sync"],
+      "load": {"records": "${batch_records}", "value": 128},
+      "steps": [
+        {"op": "put-batch", "keys": "${batch_records}", "batch": "${batch}", "value": 128, "then": "sync"},
+        {"op": "put-batch", "order": "random", "keys": "${batch_records}", "batch": "${batch}", "value": 128, "then": "sync", "time": "main"}
+      ]
+    }
+  ]
+}

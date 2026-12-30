@@ -1,0 +1,5 @@
+{
+  "name": "c",
+  "build": ["sh", "build.sh", "{output}"],
+  "engines": ["lmdb", "libmdbx", "sqlite"]
+}

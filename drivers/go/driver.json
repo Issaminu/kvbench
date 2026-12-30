@@ -1,0 +1,9 @@
+{
+  "name": "go",
+  "build": ["go", "build", "-o", "{output}", "."],
+  "engines": ["kvlite", "bbolt", "pebble", "badger"],
+  "not_supported": {
+    "pebble": ["transaction", "collection-create", "collection-put-batch", "collection-get", "bucket-create", "bucket-delete", "bucket-exists"],
+    "badger": ["collection-create", "collection-put-batch", "collection-get", "bucket-create", "bucket-delete", "bucket-exists"]
+  }
+}

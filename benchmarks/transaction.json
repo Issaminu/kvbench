@@ -1,0 +1,24 @@
+{
+  "group": "transaction",
+  "description": "Reads and writes in one write transaction.",
+  "workload": "mixed",
+  "select": {
+    "focused": [],
+    "light": ["reads=95/writes=5"],
+    "medium": ["reads=9/writes=1", "reads=95/writes=5", "reads=5/writes=5", "reads=50/writes=50"]
+  },
+  "cases": [
+    {
+      "name": "reads=${mix.reads}/writes=${mix.writes}",
+      "matrix": {"mix": [
+        {"reads": 9, "writes": 1}, {"reads": 95, "writes": 5}, {"reads": 950, "writes": 50},
+        {"reads": 5, "writes": 5}, {"reads": 50, "writes": 50}, {"reads": 500, "writes": 500}
+      ]},
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "warm-up"},
+        {"op": "transaction", "order": "random", "reads": "${mix.reads}", "writes": "${mix.writes}", "keys": "${records}", "value": 128, "time": "main"}
+      ]
+    }
+  ]
+}

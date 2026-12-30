@@ -1,0 +1,24 @@
+{
+  "group": "access-distribution",
+  "description": "Point reads with uniform access, and with 80% of the reads on 20% of the keys.",
+  "workload": "reads",
+  "modes": ["durable"],
+  "select": {
+    "focused": [],
+    "test": ["records=1000/uniform", "records=1000/hot"],
+    "light": ["records=1000/uniform", "records=1000/hot"],
+    "medium": ["records=10000/uniform", "records=10000/hot"],
+    "large": ["records=10000/uniform", "records=10000/hot", "records=100000/uniform", "records=100000/hot"]
+  },
+  "cases": [
+    {
+      "name": "records=${count}/${order}",
+      "matrix": {"count": [1000, 10000, 100000], "order": ["uniform", "hot"]},
+      "load": {"records": "${count}", "value": 128},
+      "steps": [
+        {"op": "scan-range", "range_percent": 100, "calls": 1},
+        {"op": "get", "order": "${order}", "calls": "${reads}", "time": "main"}
+      ]
+    }
+  ]
+}

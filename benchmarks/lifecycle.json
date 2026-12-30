@@ -1,0 +1,45 @@
+{
+  "group": "lifecycle",
+  "description": "Create, open, close, and recovery. Each result is the time of one complete pass.",
+  "workload": "lifecycle",
+  "modes": ["durable"],
+  "select": {"focused": []},
+  "cases": [
+    {
+      "name": "create-load-close",
+      "unit": "pass",
+      "steps": [
+        {"op": "open", "time": "main"},
+        {"op": "put-batch", "records": "${records}", "keys": "${records}", "batch": 1000, "value": 128, "time": "main"},
+        {"op": "close", "time": "main"},
+        {"op": "open"}
+      ]
+    },
+    {
+      "name": "open-clean",
+      "unit": "pass",
+      "steps": [{"op": "open"}, {"op": "close"}, {"op": "open", "time": "main"}]
+    },
+    {
+      "name": "close-after-writes",
+      "description": "The work of a close is different in each engine. KVLite also writes its log to the database file.",
+      "unit": "pass",
+      "load": {"records": "${records}", "value": 128},
+      "steps": [
+        {"op": "put-batch", "space": 2, "keys": "${writes_before_close}", "batch": 100, "value": 128},
+        {"op": "close", "time": "main"},
+        {"op": "open"}
+      ]
+    },
+    {
+      "name": "recover-after-process-kill",
+      "unit": "pass",
+      "steps": [
+        {"op": "open"},
+        {"op": "put", "records": 1, "calls": 1, "value": 128},
+        {"op": "crash"},
+        {"op": "open", "time": "main"}
+      ]
+    }
+  ]
+}

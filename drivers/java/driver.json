@@ -1,0 +1,5 @@
+{
+  "name": "java",
+  "build": ["sh", "build.sh", "{output}"],
+  "engines": ["h2-mvstore"]
+}
