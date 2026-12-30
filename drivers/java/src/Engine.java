@@ -4,7 +4,8 @@ import java.nio.file.Path;
 /**
  * The interface between the driver and one database. C is a collection handle that a program keeps for many calls.
  *
- * <p>A returned value stays valid after the call. A missing key gives null.
+ * <p>A returned value is a new copy that belongs to the caller. A missing key gives null.
+ * The caller can change its keys and values after a write returns.
  */
 interface Engine<C> extends AutoCloseable {
     /** The limits that every engine must use. */

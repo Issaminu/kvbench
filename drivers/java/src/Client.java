@@ -1,3 +1,5 @@
+import java.util.concurrent.atomic.AtomicReference;
+
 /** Makes the calls that one thread has in a run step. */
 final class Client<C> implements Runnable, Engine.Visitor {
     /** The prepared collection of one call. The handle is null for a call that uses only the name. */
@@ -9,6 +11,9 @@ final class Client<C> implements Runnable, Engine.Visitor {
     private final long[] latencies;
     private final int first;
     private final int last;
+
+    /** Other code can see this field, so the compiler must keep the complete copy of each value. */
+    private final AtomicReference<Object> returned = new AtomicReference<>();
 
     long entries;
     long checksum;
@@ -42,7 +47,11 @@ final class Client<C> implements Runnable, Engine.Visitor {
     private void call(Plan.Op op, Target<C> target) {
         C collection = target == null ? engine.main() : target.collection();
         switch (op.kind()) {
-            case Plan.GET, Plan.COLLECTION_GET -> count(op.keys()[0], engine.get(collection, op.keys()[0]));
+            case Plan.GET, Plan.COLLECTION_GET -> {
+                byte[] value = engine.get(collection, op.keys()[0]);
+                returned.lazySet(value);
+                count(op.keys()[0], value);
+            }
             case Plan.GET_BATCH -> count(op.keys(), engine.getBatch(collection, op.keys()));
             case Plan.PUT, Plan.PUT_BATCH, Plan.COLLECTION_PUT_BATCH -> engine.put(collection, op.entryKeys(), op.entryValues());
             case Plan.DELETE, Plan.DELETE_BATCH -> engine.delete(op.keys());
@@ -58,6 +67,7 @@ final class Client<C> implements Runnable, Engine.Visitor {
     }
 
     private void count(byte[][] keys, byte[][] values) {
+        returned.lazySet(values);
         for (int i = 0; i < keys.length; i++) {
             count(keys[i], values[i]);
         }

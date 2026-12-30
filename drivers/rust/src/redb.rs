@@ -4,7 +4,7 @@ use std::path::Path;
 use redb::{Database, Durability, ReadableDatabase, ReadableTable, TableDefinition, TableError, WriteTransaction};
 
 use crate::Result;
-use crate::engine::{CopiedValues, Engine, Entry, Mode, Scan, ScanRange, Settings, Sizes};
+use crate::engine::{Engine, Entry, Mode, Scan, ScanRange, Settings, Sizes, Values};
 use crate::system::add_file_sizes;
 
 const FILE: &str = "redb.db";
@@ -30,7 +30,7 @@ impl Redb {
     }
 }
 
-fn read_all<'a>(table: &impl ReadableTable<&'static [u8], &'static [u8]>, keys: impl Iterator<Item = &'a [u8]>, values: &mut CopiedValues) -> Result<()> {
+fn read_all<'a>(table: &impl ReadableTable<&'static [u8], &'static [u8]>, keys: impl Iterator<Item = &'a [u8]>, values: &mut Values) -> Result<()> {
     for key in keys {
         values.push(table.get(key)?.as_ref().map(redb::AccessGuard::value));
     }
@@ -49,7 +49,6 @@ impl Engine for Redb {
     const NAME: &str = "redb";
     const MAX_KEY_BYTES: Option<usize> = None;
 
-    type Values = CopiedValues;
     type Collection = String;
 
     fn open(dir: &Path, mode: Mode, settings: &Settings) -> Result<Self> {
@@ -90,7 +89,7 @@ impl Engine for Redb {
         }
     }
 
-    fn get<'a>(&self, collection: &String, keys: impl Iterator<Item = &'a [u8]>, values: &mut CopiedValues) -> Result<()> {
+    fn get<'a>(&self, collection: &String, keys: impl Iterator<Item = &'a [u8]>, values: &mut Values) -> Result<()> {
         read_all(&self.db.begin_read()?.open_table(table(collection))?, keys, values)
     }
 
@@ -108,7 +107,7 @@ impl Engine for Redb {
         })
     }
 
-    fn transaction<'a>(&self, keys: impl Iterator<Item = &'a [u8]>, entries: impl Iterator<Item = Entry<'a>>, values: &mut CopiedValues) -> Result<()> {
+    fn transaction<'a>(&self, keys: impl Iterator<Item = &'a [u8]>, entries: impl Iterator<Item = Entry<'a>>, values: &mut Values) -> Result<()> {
         self.write(|transaction| {
             let mut table = transaction.open_table(table(MAIN))?;
             read_all(&table, keys, values)?;

@@ -18,37 +18,30 @@ pub struct Settings {
     pub log_bytes: u64,
 }
 
-/// The values that one call returned. Each value stays valid after the transaction ends.
-/// The next call uses the same object again.
-pub trait Values: Default + Send {
-    fn clear(&mut self);
-    /// Returns the values in the order of the keys, and None for each missing key.
-    fn iter(&self) -> impl Iterator<Item = Option<&[u8]>>;
-}
-
-/// Values for an engine that returns borrowed memory. It copies all values of one call to one buffer.
+/// The values that one call returned. Each value is a complete copy, for every engine.
+/// The next call uses the same buffer again.
 #[derive(Default)]
-pub struct CopiedValues {
+pub struct Values {
     data: Vec<u8>,
     ends: Vec<Option<usize>>,
 }
 
-impl CopiedValues {
+impl Values {
+    pub fn clear(&mut self) {
+        self.data.clear();
+        self.ends.clear();
+    }
+
+    /// Copies the value of the next key. None is a missing key.
     pub fn push(&mut self, value: Option<&[u8]>) {
         self.ends.push(value.map(|value| {
             self.data.extend_from_slice(value);
             self.data.len()
         }));
     }
-}
 
-impl Values for CopiedValues {
-    fn clear(&mut self) {
-        self.data.clear();
-        self.ends.clear();
-    }
-
-    fn iter(&self) -> impl Iterator<Item = Option<&[u8]>> {
+    /// Returns the values in the order of the keys, and None for each missing key.
+    pub fn iter(&self) -> impl Iterator<Item = Option<&[u8]>> {
         let mut start = 0;
         self.ends.iter().map(move |end| {
             end.map(|end| {
@@ -57,17 +50,6 @@ impl Values for CopiedValues {
                 value
             })
         })
-    }
-}
-
-/// Values for an engine that returns values with their own memory.
-impl<V: AsRef<[u8]> + Send> Values for Vec<Option<V>> {
-    fn clear(&mut self) {
-        Vec::clear(self);
-    }
-
-    fn iter(&self) -> impl Iterator<Item = Option<&[u8]>> {
-        self.as_slice().iter().map(|value| value.as_ref().map(AsRef::as_ref))
     }
 }
 
@@ -99,7 +81,6 @@ pub trait Engine: Sync + Sized {
     /// The length of the largest key, if the database has a limit.
     const MAX_KEY_BYTES: Option<usize>;
 
-    type Values: Values;
     /// A handle that a program keeps for many calls.
     type Collection: Sync;
 
@@ -111,10 +92,10 @@ pub trait Engine: Sync + Sized {
     /// Returns None if the collection does not exist.
     fn collection(&self, name: &str) -> Result<Option<Self::Collection>>;
 
-    fn get<'a>(&self, collection: &Self::Collection, keys: impl Iterator<Item = &'a [u8]>, values: &mut Self::Values) -> Result<()>;
+    fn get<'a>(&self, collection: &Self::Collection, keys: impl Iterator<Item = &'a [u8]>, values: &mut Values) -> Result<()>;
     fn put<'a>(&self, collection: &Self::Collection, entries: impl ExactSizeIterator<Item = Entry<'a>>) -> Result<()>;
     fn delete<'a>(&self, keys: impl ExactSizeIterator<Item = &'a [u8]>) -> Result<()>;
-    fn transaction<'a>(&self, keys: impl Iterator<Item = &'a [u8]>, entries: impl Iterator<Item = Entry<'a>>, values: &mut Self::Values) -> Result<()>;
+    fn transaction<'a>(&self, keys: impl Iterator<Item = &'a [u8]>, entries: impl Iterator<Item = Entry<'a>>, values: &mut Values) -> Result<()>;
     /// Gives borrowed entries to visit. An error of visit stops the scan.
     fn scan(&self, scan: &Scan, visit: impl FnMut(&[u8], &[u8]) -> Result<()>) -> Result<()>;
     fn sync(&self) -> Result<()>;

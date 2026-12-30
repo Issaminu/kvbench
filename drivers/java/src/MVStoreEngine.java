@@ -66,9 +66,14 @@ final class MVStoreEngine implements Engine<MVMap<byte[], byte[]>> {
         return store.hasMap(name) ? open(name) : null;
     }
 
+    /** MVStore gives its cached array to the caller, and it keeps the arrays that it receives. The other databases copy them. */
+    private static byte[] copy(byte[] bytes) {
+        return bytes == null ? null : bytes.clone();
+    }
+
     @Override
     public byte[] get(MVMap<byte[], byte[]> map, byte[] key) {
-        return map.get(key);
+        return copy(map.get(key));
     }
 
     @Override
@@ -77,14 +82,14 @@ final class MVStoreEngine implements Engine<MVMap<byte[], byte[]>> {
         Page<byte[], byte[]> root = map.getRootPage();
         byte[][] values = new byte[keys.length][];
         for (int i = 0; i < keys.length; i++) {
-            values[i] = map.get(root, keys[i]);
+            values[i] = copy(map.get(root, keys[i]));
         }
         return values;
     }
 
     private static void putAll(MVMap<byte[], byte[]> map, byte[][] keys, byte[][] values) {
         for (int i = 0; i < keys.length; i++) {
-            map.put(keys[i], values[i]);
+            map.put(copy(keys[i]), copy(values[i]));
         }
     }
 

@@ -2,10 +2,10 @@ use std::ops::Bound;
 use std::path::Path;
 
 use fjall::config::{BlockSizePolicy, BloomConstructionPolicy, FilterPolicy, FilterPolicyEntry};
-use fjall::{KeyspaceCreateOptions, PersistMode, Readable, SingleWriterTxDatabase, SingleWriterTxKeyspace, UserValue};
+use fjall::{KeyspaceCreateOptions, PersistMode, Readable, SingleWriterTxDatabase, SingleWriterTxKeyspace};
 
 use crate::Result;
-use crate::engine::{Engine, Entry, Mode, Scan, ScanRange, Settings, Sizes};
+use crate::engine::{Engine, Entry, Mode, Scan, ScanRange, Settings, Sizes, Values};
 use crate::system::add_file_sizes;
 
 const DIRECTORY: &str = "fjall.db";
@@ -51,7 +51,6 @@ impl Engine for Fjall {
     const NAME: &str = "fjall";
     const MAX_KEY_BYTES: Option<usize> = Some(u16::MAX as usize);
 
-    type Values = Vec<Option<UserValue>>;
     type Collection = SingleWriterTxKeyspace;
 
     fn open(dir: &Path, mode: Mode, settings: &Settings) -> Result<Self> {
@@ -105,15 +104,15 @@ impl Engine for Fjall {
         Ok(Some(self.keyspace(name)?))
     }
 
-    fn get<'a>(&self, collection: &SingleWriterTxKeyspace, mut keys: impl Iterator<Item = &'a [u8]>, values: &mut Self::Values) -> Result<()> {
+    fn get<'a>(&self, collection: &SingleWriterTxKeyspace, mut keys: impl Iterator<Item = &'a [u8]>, values: &mut Values) -> Result<()> {
         let (Some(first), second) = (keys.next(), keys.next()) else { return Ok(()) };
         let Some(second) = second else {
-            values.push(collection.inner().get(first)?);
+            values.push(collection.inner().get(first)?.as_deref());
             return Ok(());
         };
         let snapshot = self.db.read_tx();
         for key in [first, second].into_iter().chain(keys) {
-            values.push(snapshot.get(collection, key)?);
+            values.push(snapshot.get(collection, key)?.as_deref());
         }
         Ok(())
     }
@@ -143,10 +142,10 @@ impl Engine for Fjall {
         Ok(batch.commit()?)
     }
 
-    fn transaction<'a>(&self, keys: impl Iterator<Item = &'a [u8]>, entries: impl Iterator<Item = Entry<'a>>, values: &mut Self::Values) -> Result<()> {
+    fn transaction<'a>(&self, keys: impl Iterator<Item = &'a [u8]>, entries: impl Iterator<Item = Entry<'a>>, values: &mut Values) -> Result<()> {
         let mut transaction = self.db.write_tx().durability(Some(self.persist));
         for key in keys {
-            values.push(transaction.get(&self.main, key)?);
+            values.push(transaction.get(&self.main, key)?.as_deref());
         }
         for (key, value) in entries {
             transaction.insert(&self.main, key, value);

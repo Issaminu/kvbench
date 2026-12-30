@@ -123,7 +123,8 @@ In a run step with `n` clients, client `c` makes the calls from `count*c/n` up t
 | 16 | bucket-exists | path | Add 1 to `entries` if the bucket exists |
 
 - A range does not include the end key. An empty first key means the start of the collection, and an item without a value means no end key. A reverse scan starts at the last key and never has an end key.
-- The values of a get, a batch get, and a transaction must stay valid after the call. If the engine returns borrowed memory, the driver copies each complete value. It can use the same buffer again for the next call.
+- Each value of a get, a batch get, and a transaction must be a complete copy that belongs to the caller. If the engine returns borrowed memory, a cached object, or a value with a reference count, the driver copies the value. It can use the same buffer again for the next call. Make sure that the compiler cannot remove the copy.
+- The caller can change its keys and values after a write returns. If the engine keeps them, the driver copies them first.
 - A scan can use borrowed values.
 - Use the fastest correct API of the engine. Do not use one operation to imitate another. Leave it out of `operations`.
 

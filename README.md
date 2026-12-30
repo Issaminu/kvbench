@@ -156,7 +156,7 @@ A durable write returns after the storage sync. A write in the `no-commit-sync` 
 | `rocksdb` | LSM tree with a log | `Get`, `MultiGet` | `Put`, `Delete`, or one batch | Column family |
 | `fjall` | LSM tree with a log | `get`, or one snapshot for a batch | `insert`, `remove`, or one atomic batch | Flat keyspace |
 
-- Each read returns a value that stays valid after the call. The Go engines return a new value. The C, C++, and Rust drivers copy borrowed values to a buffer that they use again. fjall returns a value with a reference count, and h2-mvstore returns its cached object. Scans use borrowed values.
+- Each read returns a complete copy of the value, for every engine. The Go and Java drivers return a new value. The C, C++, and Rust drivers copy the value to a buffer that they use again. No engine keeps the memory of the caller after a write. Scans use borrowed values.
 - KVLite groups concurrent durable writes. The bbolt batch size is the number of clients, and its longest delay is 100 microseconds.
 - A result includes the language of the engine: the garbage collector is a part of the times of the Go and Java engines. No engine runs through a binding to another language.
 - An engine with its own cache can keep data there and also in the kernel page cache, so compare the memory metrics too.

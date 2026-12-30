@@ -21,7 +21,7 @@ impl Total {
     }
 
     #[inline]
-    fn add_values(&mut self, plan: &Plan, keys: &[Item], values: &impl Values) {
+    fn add_values(&mut self, plan: &Plan, keys: &[Item], values: &Values) {
         // The compiler must not know which bytes the digest reads, so that it keeps the complete copy.
         let values = std::hint::black_box(values);
         for (key, value) in plan.keys(keys).zip(values.iter()) {
@@ -91,7 +91,7 @@ pub struct Client<'a, E: Engine> {
 impl<E: Engine> Client<'_, E> {
     pub fn run(mut self) -> Result<Total> {
         let mut total = Total::default();
-        let mut values = E::Values::default();
+        let mut values = Values::default();
         for (index, op) in self.ops.iter().enumerate() {
             let start = self.latencies.is_some().then(Instant::now);
             self.call(op, self.targets.map(|targets| &targets[index]), &mut values, &mut total)?;
@@ -104,7 +104,7 @@ impl<E: Engine> Client<'_, E> {
 
     /// Makes one database call and adds the entries that it returns to total.
     #[inline]
-    fn call(&self, op: &Op, target: Option<&Target<E::Collection>>, values: &mut E::Values, total: &mut Total) -> Result<()> {
+    fn call(&self, op: &Op, target: Option<&Target<E::Collection>>, values: &mut Values, total: &mut Total) -> Result<()> {
         let (plan, engine) = (self.plan, self.engine);
         let (_, reads, writes) = plan.items_of(op);
         let collection = target.and_then(|target| target.collection.as_ref()).unwrap_or(engine.main());
