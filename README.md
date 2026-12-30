@@ -64,7 +64,7 @@ verdict bench --candidates lmdb,rocksdb
 verdict bench main .
 ```
 
-- [.verdict/verdict.toml](.verdict/verdict.toml) has the list of engines and the spending limit of one command.
+- [.verdict/verdict.toml](.verdict/verdict.toml) has the list of engines. A run has no spending limit without `--max-usd`.
 - `KVBENCH_ARGS` has the options of `kvbench round`: `-scale` (default: `light`), `-workloads`, `-case`, and `-mode`. Set it with `--env`.
 - The report has a dash for a case that an engine does not support.
 - The runs use the KVLite checkout next to this repository, with its uncommitted changes.

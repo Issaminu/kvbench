@@ -11,7 +11,6 @@ bench = """work/kvbench round -built work -data work/data -engines "$ENGINE" $KV
 mount = ["../kvlite:kvlite"]
 cores = 4
 rounds = 10
-max_usd = 5
 
 [baseline]
 name = "kvlite"
