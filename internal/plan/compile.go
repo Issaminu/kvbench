@@ -10,8 +10,9 @@ import (
 )
 
 const (
-	loadBatchKeys    = 1_000
-	minimumPoolBytes = 1 << 20
+	loadBatchKeys     = 1_000
+	loadBatchKeyBytes = 1 << 20 // Badger limits the bytes of a transaction.
+	minimumPoolBytes  = 1 << 20
 )
 
 // compiler runs the case on a model of the database while it writes the plan.
@@ -87,7 +88,7 @@ func (comp *compiler) compile() error {
 	if load := comp.c.Load; load != nil {
 		steps = slices.Concat([]suite.Step{
 			{Op: "open", Mode: suite.Durable},
-			{Op: "put-batch", Keys: load.Records, Batch: loadBatchKeys, Value: load.Value},
+			{Op: "put-batch", Keys: load.Records, Batch: min(loadBatchKeys, loadBatchKeyBytes/max(1, comp.c.Keys.Size)), Value: load.Value},
 			{Op: "close"},
 			{Op: "open"},
 		}, steps)

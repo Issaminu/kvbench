@@ -225,3 +225,18 @@ func TestCrashStartsANewPlan(t *testing.T) {
 		t.Fatalf("the second plan does not check the acknowledged write: %+v", last)
 	}
 }
+
+// Badger rejects a transaction with much more than 1 MiB of keys.
+func TestLoadLimitsTheKeyBytesOfABatch(t *testing.T) {
+	for size, want := range map[int]int{16: 1000, 32768: 32} {
+		p := compileOne(t, suite.Case{
+			Keys:  suite.Keys{Format: "binary", Size: size},
+			Load:  &suite.Load{Records: 2000, Value: 1},
+			Steps: []suite.Step{{Op: "get", Order: "random", Calls: 1, Time: "main"}},
+		})
+		load := p.Steps[1]
+		if got := int(p.Ops[load.First].WriteItems); got != want {
+			t.Errorf("a load with keys of %d bytes has %d keys in a batch, want %d", size, got, want)
+		}
+	}
+}
