@@ -1,0 +1,48 @@
+# Compare the engines: verdict bench
+# This needs a checkout of https://github.com/Issaminu/kvlite next to this repository.
+# The build also runs one round, because the first round after a build is slower.
+build = """
+go work init . drivers/go kvlite &&
+go build -o work/kvbench ./cmd/kvbench &&
+work/kvbench build -built work -engines "$ENGINE" &&
+work/kvbench round -built work -data work/data -engines "$ENGINE" $KVBENCH_ARGS
+"""
+bench = """work/kvbench round -built work -data work/data -engines "$ENGINE" $KVBENCH_ARGS"""
+mount = ["../kvlite:kvlite"]
+cores = 4
+rounds = 10
+max_usd = 5
+
+[baseline]
+name = "kvlite"
+env = { ENGINE = "kvlite" }
+
+[candidates.bbolt]
+env = { ENGINE = "bbolt" }
+
+[candidates.pebble]
+env = { ENGINE = "pebble" }
+
+[candidates.badger]
+env = { ENGINE = "badger" }
+
+[candidates.lmdb]
+env = { ENGINE = "lmdb" }
+
+[candidates.libmdbx]
+env = { ENGINE = "libmdbx" }
+
+[candidates.sqlite]
+env = { ENGINE = "sqlite" }
+
+[candidates.rocksdb]
+env = { ENGINE = "rocksdb" }
+
+[candidates.redb]
+env = { ENGINE = "redb" }
+
+[candidates.fjall]
+env = { ENGINE = "fjall" }
+
+[candidates.h2-mvstore]
+env = { ENGINE = "h2-mvstore" }

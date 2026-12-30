@@ -21,7 +21,7 @@ benchmarks/*.json  ->  kvbench  ->  plan file  ->  driver (one new process)  -> 
 | [benchmarks/](benchmarks/README.md) | The benchmark definitions |
 | [cmd/kvbench](cmd/kvbench), [internal/](internal) | The tool: it makes the plans, starts the drivers, calculates the metrics, and writes the report |
 | [drivers/](drivers) | One directory for each language |
-| [run-verdict.sh](run-verdict.sh), [verdict/](verdict) | Run the tool on Verdict |
+| [.verdict/verdict.toml](.verdict/verdict.toml) | The commands and the engines that Verdict runs |
 | [docs/driver-protocol.md](docs/driver-protocol.md) | The rules of a driver |
 
 A plan file has the exact keys, values, calls, and expected results of one case. Thus a driver has no benchmark logic, and each language does the same work.
@@ -48,21 +48,35 @@ Run `check` before a measurement. For results that you compare or publish, use a
 
 ### Run on Verdict
 
-[Verdict](https://verdict.build) runs a command in rounds on dedicated processor cores (Linux, x86-64). `run-verdict.sh` runs KVBench there with fixed compiler versions. It uses the KVLite checkout in `../kvlite`, or in `KVLITE_DIR`. It uploads the KVLite and KVBench files, with uncommitted changes, but without the files that Git ignores.
+[Verdict](https://verdict.build) runs a command in rounds on dedicated processor cores (Linux, x86-64). Each report shows the versions of its compilers.
 
 ```sh
-./run-verdict.sh engines -scale test -- --local --rounds 1            # Test the commands on this machine: no upload, no cost.
-./run-verdict.sh engines -scale light -- --rounds 1 --max-usd 2       # Find the time and the cost of one round.
-./run-verdict.sh engines -scale large                                 # Measure all engines.
-./run-verdict.sh compare main -scale light                            # Compare the KVLite working tree with main.
-./run-verdict.sh import RUN_ID                                        # Write the usual report from the log of a run.
+# Test the commands on this machine: no upload, no cost.
+verdict bench --local --rounds 1 --candidates lmdb --env "KVBENCH_ARGS=-scale test"
+
+# Compare all engines with KVLite. They take turns in one run, on the same machine.
+verdict bench
+
+# Compare only some of them with KVLite.
+verdict bench --candidates lmdb,rocksdb
+
+# Compare a KVLite change with main. Run this in the KVLite repository.
+verdict bench main .
 ```
 
-- `engines` runs the same code on both sides, so 5 rounds give 10 samples of each case. The import puts both sides in one report.
-- `compare` runs only `kvlite`, if `-engines` does not select more. Read the result of each case. The total time of Verdict also has the load of the data and the start of each process. The import writes one report for each side.
-- The build runs one round before the measurement. A wrong result stops the run.
-- A run has no spending limit without `--max-usd`.
+- [.verdict/verdict.toml](.verdict/verdict.toml) has the list of engines and the spending limit of one command.
+- `KVBENCH_ARGS` has the options of `kvbench round`: `-scale` (default: `light`), `-workloads`, `-case`, and `-mode`. Set it with `--env`.
+- The report has a dash for a case that an engine does not support.
+- The runs use the KVLite checkout next to this repository, with its uncommitted changes.
+- Read the result of each case. The total time also has the load of the data and the start of each process.
+- The build runs one round before the measurement. A wrong result stops that engine, and the others continue.
 - The disk of Verdict is usually faster than a normal SSD, so do not compare its durable times with another machine.
+
+To get the files of [Results](#results) from a run:
+
+```sh
+verdict logs RUN_ID --phase bench --no-summary | go run ./cmd/kvbench import -results results/RUN_ID
+```
 
 ### Options
 
@@ -84,7 +98,7 @@ Run `check` before a measurement. For results that you compare or publish, use a
 - The amount of work is fixed. All engines receive the same calls in the same order.
 - The timer covers the database calls only. It does not include the load, the result checks, or the start of the process. Lifecycle cases measure open and close.
 - The driver loads the data in durable mode, and then opens the database again in the measured mode.
-- After each case, the driver compares the complete database with the expected content. A wrong result stops the run.
+- After each case, the driver compares the complete database with the expected content. A wrong result stops that engine, and the others continue.
 - Read cases read all data one time before the timer starts, so they do not measure the first access to a page.
 - A recovery case kills the process. It does not test a power failure.
 
@@ -166,7 +180,6 @@ A durable write returns after the storage sync. A write in the `no-commit-sync` 
 | `results.csv` | One table with every metric of every case, and one column for each engine. A dash shows a case that is not supported, and an empty value shows a metric that the engine does not have |
 | `summary.csv`, `metrics.csv`, `comparisons.csv` | Times, all metrics, and comparisons with the baseline |
 | `run.json`, `samples.jsonl` | Settings of the run, and the metrics of each sample |
-| `verdict.json`, `build.log` | Processor, commits, compiler versions, and the result of Verdict (`run-verdict.sh import` only) |
 | `profiles/` | Profiles, traces, and driver programs |
 
 `kvbench report -results DIR` writes the report again from `run.json` and `samples.jsonl`. Add `-baseline ENGINE` to compare with another engine. It does not measure again. If a run stopped early, the report uses its complete rounds.

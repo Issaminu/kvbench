@@ -49,3 +49,35 @@ func TestImportReadsTheRoundsOfALog(t *testing.T) {
 		}
 	}
 }
+
+func TestImportJoinsEnginesThatRunAlone(t *testing.T) {
+	alone := func(engine string) Run {
+		return Run{Scale: "light", SamplesPerRound: 1, Baseline: engine, Engines: []Engine{{Name: engine}}, Skipped: []Skip{{Mode: "durable", Case: "other", Engine: engine}}}
+	}
+	round := func(run Run, ns float64) string {
+		s := sample(0, "read", run.Engines[0].Name, ns)
+		return logLine(t, LogLine{Run: &run}) + logLine(t, LogLine{Sample: &s})
+	}
+	bbolt, kvlite := alone("bbolt"), alone("kvlite")
+	log := round(bbolt, 50) + round(kvlite, 100) + round(kvlite, 120) + round(bbolt, 70)
+	dir := t.TempDir()
+	if err := Import(strings.NewReader(log), dir); err != nil {
+		t.Fatal(err)
+	}
+	r, err := collect(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.CompleteRounds != 2 || r.Run.Rounds != 2 || r.Run.Baseline != "kvlite" || len(r.Run.Skipped) != 2 || len(r.Comparisons) != 1 || r.Comparisons[0].BaselineMedian != 110 || r.Comparisons[0].PeerMedian != 60 {
+		t.Fatalf("report = %+v", r)
+	}
+	otherScale := alone("kvlite")
+	otherScale.Scale = "large"
+	both := alone("kvlite")
+	both.Engines = append(both.Engines, Engine{Name: "bbolt"})
+	for name, other := range map[string]Run{"a different scale": otherScale, "an engine in two groups": both} {
+		if err := Import(strings.NewReader(round(bbolt, 50)+round(other, 100)), t.TempDir()); err == nil {
+			t.Errorf("%s: Import accepted the log", name)
+		}
+	}
+}

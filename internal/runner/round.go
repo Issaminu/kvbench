@@ -8,8 +8,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 
+	"github.com/Issaminu/kvbench/internal/plan"
 	"github.com/Issaminu/kvbench/internal/report"
 	"github.com/Issaminu/kvbench/internal/suite"
 )
@@ -70,16 +73,72 @@ func Round(ctx context.Context, cases []suite.Case, options Options, dir string,
 	if err := encoder.Encode(report.LogLine{Run: &info}); err != nil {
 		return err
 	}
+	// One engine needs no name in the case, so that Verdict can compare its cases with the cases of another engine.
+	caseName := func(mode, name, engine string) string {
+		if len(engines) == 1 {
+			return mode + "/" + name
+		}
+		return engine + "/" + mode + "/" + name
+	}
+	// Some cases only check the results. They have no time, so Verdict cannot use them.
+	timed := make(map[string]bool)
+	for _, c := range selected {
+		timed[c.Name] = slices.ContainsFunc(c.plans, func(p *plan.Plan) bool {
+			return slices.ContainsFunc(p.Info, func(info plan.StepInfo) bool { return info.Timer == "main" })
+		})
+	}
+	for _, skip := range info.Skipped {
+		if !timed[skip.Case] {
+			continue
+		}
+		if err := encoder.Encode(verdictCase{Name: caseName(skip.Mode, skip.Case, skip.Engine), Skipped: skip.Reason}); err != nil {
+			return err
+		}
+	}
 	return measureRound(ctx, selected, engines, round, options, func(sample report.Sample) error {
-		verdictCase := struct {
-			Name        string  `json:"verdict_case"`
-			Nanoseconds float64 `json:"ns"`
-		}{sample.Engine + "/" + sample.Mode + "/" + sample.Case, sample.Metrics["ns/op"]}
-		if verdictCase.Nanoseconds > 0 {
-			if err := encoder.Encode(verdictCase); err != nil {
+		line := verdictCase{Name: caseName(sample.Mode, sample.Case, sample.Engine), Nanoseconds: sample.Metrics["ns/op"], Metrics: verdictMetrics(sample.Metrics)}
+		if timed[sample.Case] {
+			if err := encoder.Encode(line); err != nil {
 				return err
 			}
 		}
 		return encoder.Encode(report.LogLine{Sample: &sample})
 	})
+}
+
+// verdictCase is one line in the case format of Verdict.
+type verdictCase struct {
+	Name        string                   `json:"verdict_case"`
+	Nanoseconds float64                  `json:"ns,omitempty"`
+	Skipped     string                   `json:"skipped,omitempty"` // Reason why the engine cannot run the case.
+	Metrics     map[string]verdictMetric `json:"metrics,omitempty"`
+}
+
+type verdictMetric struct {
+	Value  float64 `json:"value"`
+	Unit   string  `json:"unit"`
+	Better string  `json:"better"`
+}
+
+// verdictMetrics selects the metrics that a user compares. Verdict accepts at most 16 for each case.
+func verdictMetrics(metrics map[string]float64) map[string]verdictMetric {
+	selected := make(map[string]verdictMetric)
+	for name, value := range metrics {
+		switch {
+		case name == report.PeakMemoryMetric, name == "final-persistent-B", name == "final-os-allocated-B":
+		case name == "storage-written-B/op", name == "write-calls/op", name == "go-alloc-B/op", name == "go-allocs/op":
+		case strings.HasSuffix(name, "p50-ns"), strings.HasSuffix(name, "p99-ns"), name == "close-ns", name == "reopen-ns":
+		default:
+			continue
+		}
+		unit := ""
+		for _, suffix := range []string{"-B/op", "-B", "-ns", "/op"} {
+			if short, ok := strings.CutSuffix(name, suffix); ok {
+				name, unit = short, strings.TrimPrefix(suffix, "-")
+				break
+			}
+		}
+		selected[name] = verdictMetric{Value: value, Unit: unit, Better: "lower"}
+	}
+	return selected
 }

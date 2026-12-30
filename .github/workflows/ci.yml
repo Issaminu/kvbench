@@ -38,7 +38,7 @@ jobs:
         run: go test -race -timeout=10m ./...
 
       - name: Check the scripts
-        run: shellcheck run-verdict.sh verdict/step.sh drivers/*/build.sh drivers/fetch.sh
+        run: shellcheck drivers/*/build.sh drivers/fetch.sh
 
   go-driver:
     name: Test the Go driver

@@ -3,6 +3,7 @@ package runner
 import (
 	"bytes"
 	"io"
+	"maps"
 	"strings"
 	"testing"
 
@@ -53,5 +54,51 @@ func TestRoundsMakeAReport(t *testing.T) {
 	}
 	if !strings.Contains(markdown.String(), "2 measured samples per case") {
 		t.Errorf("the report is incomplete:\n%s", &markdown)
+	}
+}
+
+func TestRoundPrintsCasesForVerdict(t *testing.T) {
+	cases, err := suite.Select(benchmarks.Files, "test", "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := suite.ReadSettings(benchmarks.Files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	built := t.TempDir()
+	options := Options{DriversDir: driversDir, DataDir: t.TempDir(), Scale: "test", Workload: "all", Mode: suite.Durable, Settings: settings}
+	round := func(name string, engines ...string) string {
+		t.Helper()
+		options.Case, options.Engines = name, engines
+		if err := Build(t.Context(), options, built); err != nil {
+			t.Fatal(err)
+		}
+		var log bytes.Buffer
+		if err := Round(t.Context(), cases, options, built, &log); err != nil {
+			t.Fatal(err)
+		}
+		return log.String()
+	}
+	const transaction = "transaction/reads=95/writes=5"
+	if got := round(transaction, "pebble"); !strings.Contains(got, `{"verdict_case":"durable/`+transaction+`","skipped":"no transaction"}`) {
+		t.Errorf("one engine without the operation:\n%s", got)
+	}
+	got := round(transaction, "kvlite", "pebble")
+	if !strings.Contains(got, `{"verdict_case":"pebble/durable/`+transaction+`","skipped":"no transaction"}`) || !strings.Contains(got, `{"verdict_case":"kvlite/durable/`+transaction+`","ns":`) {
+		t.Errorf("two engines:\n%s", got)
+	}
+}
+
+func TestVerdictMetrics(t *testing.T) {
+	got := verdictMetrics(map[string]float64{"ns/op": 1, "keys/s": 2, "loaded-persistent-B": 3, report.PeakMemoryMetric: 4, "get-p99-ns": 5, "go-allocs/op": 6, "storage-written-B/op": 7})
+	want := map[string]verdictMetric{
+		"process-peak-memory": {4, "B", "lower"},
+		"get-p99":             {5, "ns", "lower"},
+		"go-allocs":           {6, "/op", "lower"},
+		"storage-written":     {7, "B/op", "lower"},
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("metrics = %v, want %v", got, want)
 	}
 }
